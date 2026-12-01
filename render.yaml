@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: smart-inventory-ai
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: SMART_INVENTORY_DB
+        value: /app/data/inventory.db
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

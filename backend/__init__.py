@@ -1,0 +1,1 @@
+"""SmartInventoryAI backend package."""

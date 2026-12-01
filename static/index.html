@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <title>智庫管家 SmartInventoryAI｜AI 物品歸類・效期提醒・購買習慣分析</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Auth Screen -->
+  <section class="auth-screen" id="authScreen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>
+            <path d="M3 10h18M9 6v2M9 13v4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 style="margin:0; font-size:1.3rem;">智庫管家 AI</h1>
+          <div class="brand-sub">每位使用者獨立保存庫存・手機拍發票即用・免填 API Key</div>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" id="authTabLogin">登入帳號</button>
+        <button type="button" class="auth-tab" id="authTabRegister">註冊新帳號</button>
+      </div>
+
+      <form id="loginForm" class="form-grid">
+        <div class="form-group">
+          <label for="loginUsername">帳號名稱</label>
+          <input id="loginUsername" required autocomplete="username" placeholder="輸入您的帳號（例如：alex）" />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">密碼</label>
+          <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="輸入密碼" />
+        </div>
+        <div id="loginErrorBox" class="inline-alert inline-alert-error" hidden></div>
+        <button type="submit" class="btn btn-primary btn-full">登入並進入庫存</button>
+      </form>
+
+      <form id="registerForm" class="form-grid" hidden>
+        <div class="form-group">
+          <label for="regUsername">設定帳號名稱 *</label>
+          <input id="regUsername" required minlength="2" maxlength="32" autocomplete="username" placeholder="2-32 字元英數或中文，不可含空白" />
+        </div>
+        <div class="form-group">
+          <label for="regDisplayName">顯示暱稱（選填）</label>
+          <input id="regDisplayName" maxlength="40" placeholder="例如：王小明家" />
+        </div>
+        <div class="form-group">
+          <label for="regPassword">設定密碼 *（至少 6 碼）</label>
+          <input id="regPassword" type="password" required minlength="6" autocomplete="new-password" placeholder="至少 6 個字元" />
+        </div>
+        <div id="registerErrorBox" class="inline-alert inline-alert-error" hidden></div>
+        <button type="submit" class="btn btn-primary btn-full">建立獨立空間並登入</button>
+      </form>
+
+      <p class="auth-note">您的購買紀錄、冰箱效期與 AI 分析結果僅限本人帳號檢視與編輯，不會與其他測試者混用。</p>
+    </div>
+  </section>
+
+  <div class="app-shell" id="appShell" hidden>
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>
+            <path d="M3 10h18M9 6v2M9 13v4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">智庫管家 AI</div>
+          <div class="brand-sub">SmartInventoryAI</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="主導覽">
+        <button class="nav-item active" data-view="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span>總覽儀表板</span>
+        </button>
+        <button class="nav-item" data-view="scan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V5a2 2 0 0 1 2-2h2M16 3h2a2 2 0 0 1 2 2v2M20 17v2a2 2 0 0 1-2 2h-2M8 21H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>AI 辨識與入庫</span>
+        </button>
+        <button class="nav-item" data-view="inventory">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+          <span>物品庫存與效期</span>
+          <span class="nav-badge" id="navExpiryBadge" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="habits">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          <span>購買習慣與建議</span>
+          <span class="nav-badge badge-amber" id="navHabitBadge" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="import">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>資料匯入與紀錄</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div>
+            <div class="ai-status-title" id="sidebarUserDisplay">測試帳號</div>
+            <div class="ai-status-sub" id="sidebarUsernameSub">@user</div>
+          </div>
+          <button class="btn btn-outline btn-sm" id="logoutBtnSidebar">登出</button>
+        </div>
+        <div class="ai-status-card" id="sidebarAiStatus">
+          <div class="ai-dot ready" id="sidebarAiDot"></div>
+          <div class="ai-status-text">
+            <div class="ai-status-title" id="sidebarAiLabel">AI 引擎就緒</div>
+            <div class="ai-status-sub" id="sidebarAiSub">後台自動運行中（免金鑰）</div>
+          </div>
+        </div>
+        <button class="btn btn-outline btn-full" id="openSettingsFromSidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>提醒設定</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="開啟選單">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <h1 class="page-title" id="pageTitle">總覽儀表板</h1>
+            <p class="page-subtitle" id="pageSubtitle">掌握居家與冰箱物品效期、AI 購買頻率建議與補貨時機</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="pill top-user-pill" id="topbarUserBadge">帳號</span>
+          <button class="btn btn-soft" id="quickAddBtn">+ 拍發票</button>
+          <button class="icon-btn bell-btn" id="notifBellBtn" aria-label="提醒中心">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span class="bell-count" id="bellCount" hidden>0</span>
+          </button>
+          <button class="btn btn-outline hide-mobile" id="openSettingsTopBtn">提醒設定</button>
+          <button class="btn btn-outline btn-sm" id="logoutBtnTop">登出</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- VIEW 1: DASHBOARD -->
+        <section class="view active" id="view-dashboard">
+          <!-- Onboarding Banner when empty -->
+          <div class="welcome-banner" id="emptyWelcomeBanner" hidden>
+            <div class="welcome-content">
+              <span class="pill pill-indigo">歡迎使用智庫管家 AI</span>
+              <h2>開始建立您的智慧居家庫存與購買習慣模型</h2>
+              <p>AI 引擎已於後台就緒、不需任何複雜設定！您可以直接匯入既有的初始購買資料（CSV / JSON / Excel），使用拍照／文字自動歸類入庫，或先載入範例資料體驗完整流程。</p>
+              <div class="welcome-actions">
+                <button class="btn btn-primary" data-goto="import">匯入初始資料檔案</button>
+                <button class="btn btn-outline" data-goto="scan">立即 AI 拍照／文字入庫</button>
+                <button class="btn btn-soft" id="welcomeLoadDemoBtn">載入範例資料體驗</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- KPI Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">目前在庫物品</div>
+              <div class="kpi-value" id="kpiActiveCount">0</div>
+              <div class="kpi-foot" id="kpiHistorySub">累計 0 筆購買紀錄</div>
+            </div>
+            <div class="kpi-card kpi-warn">
+              <div class="kpi-label">效期提醒（即將過期／已過期）</div>
+              <div class="kpi-value" id="kpiExpiringCount">0</div>
+              <div class="kpi-foot" id="kpiExpiryBreakdown">已過期 0 · 緊急 0 · 注意 0</div>
+            </div>
+            <div class="kpi-card kpi-buy">
+              <div class="kpi-label">建議購買／少量購買</div>
+              <div class="kpi-value" id="kpiBuyCount">0</div>
+              <div class="kpi-foot" id="kpiBuyBreakdown">建議購買 0 · 建議少量購買 0</div>
+            </div>
+            <div class="kpi-card kpi-confirm">
+              <div class="kpi-label">消耗資訊不足待確認</div>
+              <div class="kpi-value" id="kpiConfirmCount">0</div>
+              <div class="kpi-foot">標示為「請使用者確認」之品項</div>
+            </div>
+          </div>
+
+          <!-- Split Panels -->
+          <div class="dashboard-grid">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>AI 效期警示提醒</h3>
+                  <p class="panel-sub">優先處理即將過期或已過期之物品</p>
+                </div>
+                <button class="btn btn-text" data-goto="inventory">查看全部 →</button>
+              </div>
+              <div id="dashboardExpiryList" class="alert-list"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>AI 購買習慣與補貨建議</h3>
+                  <p class="panel-sub">整合初始資料與使用後購買頻率分析</p>
+                </div>
+                <button class="btn btn-text" data-goto="habits">前往習慣中心 →</button>
+              </div>
+              <div class="habit-summary-pills" id="dashboardHabitPills"></div>
+              <div id="dashboardHabitList" class="alert-list"></div>
+            </div>
+          </div>
+
+          <!-- Bottom Row: Category Distribution & AI Butler Advice -->
+          <div class="dashboard-grid">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>物品自動歸類分佈</h3>
+                  <p class="panel-sub">涵蓋冰箱食材與居家日用全品類</p>
+                </div>
+              </div>
+              <div id="categoryChartContainer" class="chart-container"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>AI 智慧管家提問區</h3>
+                  <p class="panel-sub">直接打字詢問冰箱庫存、快過期食譜或採買建議</p>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-soft btn-sm" id="generateAdviceBtn">一鍵今日摘要</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="clearAiChatBtn">清空對話</button>
+                </div>
+              </div>
+              <div id="aiChatLog" class="chat-log">
+                <div class="chat-bubble chat-ai">您好！我是您的 AI 庫存管家。您可以直接打字問我「這週該買什麼？」、「有哪些快過期可以煮晚餐？」或查詢任何物品庫存。</div>
+              </div>
+              <div class="chip-bar chat-quick-chips" id="aiQuickChips">
+                <button type="button" class="chip" data-q="這週應該買什麼？">這週應該買什麼？</button>
+                <button type="button" class="chip" data-q="有哪些快過期？可以怎麼料理？">有哪些快過期？</button>
+                <button type="button" class="chip" data-q="哪些品項消耗資訊不足需要確認？">哪些待確認？</button>
+                <button type="button" class="chip" data-q="目前冰箱和家裡有哪些庫存？">目前有哪些庫存？</button>
+              </div>
+              <form id="aiChatForm" class="chat-input-row">
+                <input id="aiChatInput" type="text" placeholder="輸入問題，例如：鮮乳還有幾瓶？晚上用快過期食材能煮什麼？" autocomplete="off" />
+                <button type="submit" class="btn btn-primary" id="aiChatSendBtn">送出</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: AI SCAN & RECOGNITION -->
+        <section class="view" id="view-scan">
+          <div class="scan-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>AI 拍照／文字自動辨識與歸類</h3>
+                  <p class="panel-sub">後台 AI 自動辨識物品、歸類並估算保存期限（免任何設定，支援照片與文字）</p>
+                </div>
+                <span class="pill pill-teal" id="scanProviderBadge">AI 引擎就緒</span>
+              </div>
+
+              <div class="camera-action-bar">
+                <button type="button" class="btn btn-primary" id="btnCameraReceipt">📷 拍發票明細</button>
+                <button type="button" class="btn btn-soft" id="btnCameraItem">📸 拍商品照片</button>
+                <button type="button" class="btn btn-outline" id="btnPickImage">🖼️ 選取相簿圖片</button>
+              </div>
+              <input type="file" id="cameraReceiptInput" accept="image/*" capture="environment" hidden />
+              <input type="file" id="cameraItemInput" accept="image/*" capture="environment" hidden />
+
+              <div class="scan-mode-row">
+                <span class="panel-sub" style="margin:0;">辨識模式：</span>
+                <div class="chip-bar" id="scanModeChips" style="margin:0;">
+                  <button type="button" class="chip active" data-mode="auto">自動判斷</button>
+                  <button type="button" class="chip" data-mode="receipt">台灣發票明細</button>
+                  <button type="button" class="chip" data-mode="item">商品實拍</button>
+                </div>
+              </div>
+
+              <div class="upload-dropzone" id="imageDropzone">
+                <input type="file" id="scanImageInput" accept="image/*" hidden />
+                <div id="uploadPlaceholder" class="upload-placeholder">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  <div class="upload-title">點擊上方按鈕直接拍照，或拖曳發票／商品圖片到此處</div>
+                  <div class="upload-hint">支援 JPG、PNG、WebP（手機拍照自動壓縮加速辨識）</div>
+                </div>
+                <div id="imagePreviewWrap" class="image-preview-wrap" hidden>
+                  <img id="scanImagePreview" alt="預覽圖片" />
+                  <div class="upload-hint" id="scanCompressionHint"></div>
+                  <button type="button" class="btn btn-outline btn-sm" id="clearScanImageBtn">移除圖片</button>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-top: 16px;">
+                <label for="scanTextInput">文字描述或購物清單補充（可單獨使用或搭配圖片）</label>
+                <textarea id="scanTextInput" rows="3" placeholder="例如：剛去全聯買了光泉鮮乳 2 瓶、洗選雞蛋 1 盒、嫩豆腐 2 盒、抽取式衛生紙 1 串"></textarea>
+              </div>
+
+              <div class="scan-actions">
+                <button class="btn btn-primary" id="runAiRecognizeBtn">
+                  <span id="recognizeBtnText">開始 AI 辨識與自動歸類</span>
+                </button>
+                <button class="btn btn-soft" id="fillSampleScanTextBtn">填入範例文字</button>
+              </div>
+              <div id="scanErrorBanner" class="inline-alert inline-alert-error" hidden></div>
+            </div>
+
+            <!-- Manual Quick Add Form -->
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>手動新增物品入庫</h3>
+                  <p class="panel-sub">不使用 AI 時也可快速建立物品並同步紀錄購買頻率</p>
+                </div>
+              </div>
+              <form id="manualItemForm" class="form-grid">
+                <div class="form-group">
+                  <label for="mName">物品名稱 *</label>
+                  <input id="mName" required placeholder="例如：全脂鮮乳" />
+                </div>
+                <div class="form-group">
+                  <label for="mCategory">物品分類</label>
+                  <select id="mCategory"></select>
+                </div>
+                <div class="form-group">
+                  <label for="mLocation">存放位置</label>
+                  <select id="mLocation"></select>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="mQty">數量</label>
+                    <input id="mQty" type="number" step="0.5" min="0" value="1" />
+                  </div>
+                  <div class="form-group">
+                    <label for="mUnit">單位</label>
+                    <input id="mUnit" value="個" placeholder="瓶/盒/包" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="mPurchaseDate">購買日期</label>
+                    <input id="mPurchaseDate" type="date" />
+                  </div>
+                  <div class="form-group">
+                    <label for="mExpiryDate">有效期限（選填）</label>
+                    <input id="mExpiryDate" type="date" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="mCycleDays">預期購買週期天數（選填）</label>
+                    <input id="mCycleDays" type="number" min="1" placeholder="例如：7" />
+                  </div>
+                  <div class="form-group">
+                    <label for="mSource">紀錄來源</label>
+                    <select id="mSource">
+                      <option value="usage">使用後購買紀錄</option>
+                      <option value="initial">初始基準資料</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="mNotes">備註</label>
+                  <input id="mNotes" placeholder="保存方式或品牌規格" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-full">新增至庫存與購買紀錄</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- AI Recognition Results -->
+          <div class="panel" id="recognizedResultsPanel" hidden style="margin-top: 20px;">
+            <div class="panel-header">
+              <div>
+                <h3>AI 辨識與自動歸類結果（可微調後入庫）</h3>
+                <p class="panel-sub" id="recognizedSummaryText"></p>
+              </div>
+              <button class="btn btn-primary" id="saveAllRecognizedBtn">一鍵全部入庫（同步更新購買習慣）</button>
+            </div>
+            <div id="recognizedCardsGrid" class="recognized-grid"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: INVENTORY & EXPIRY -->
+        <section class="view" id="view-inventory">
+          <div class="panel">
+            <div class="toolbar">
+              <div class="search-box">
+                <input type="search" id="invSearchInput" placeholder="搜尋物品名稱、分類或備註..." />
+              </div>
+              <select id="invCategoryFilter" class="filter-select">
+                <option value="all">全部分類</option>
+              </select>
+              <select id="invLocationFilter" class="filter-select">
+                <option value="all">全部存放位置</option>
+              </select>
+              <select id="invStatusFilter" class="filter-select">
+                <option value="active">在庫物品</option>
+                <option value="consumed">已用完</option>
+                <option value="discarded">已丟棄</option>
+                <option value="all">全部狀態</option>
+              </select>
+            </div>
+            <div class="chip-bar" id="invExpiryChips">
+              <button class="chip active" data-exp="all">全部效期</button>
+              <button class="chip chip-danger" data-exp="expired">已過期</button>
+              <button class="chip chip-orange" data-exp="urgent">緊急即將過期</button>
+              <button class="chip chip-amber" data-exp="warning">注意即將過期</button>
+              <button class="chip chip-green" data-exp="safe">新鮮安全</button>
+              <button class="chip" data-exp="unknown">未設效期</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>物品與存放位置</th>
+                    <th>AI 自動分類</th>
+                    <th>庫存數量</th>
+                    <th>購買日期</th>
+                    <th>有效期限與 AI 提醒</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="inventoryTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: HABITS & 4 RECOMMENDATIONS -->
+        <section class="view" id="view-habits">
+          <div class="panel" style="margin-bottom: 18px;">
+            <div class="panel-header">
+              <div>
+                <h3>AI 購買習慣與頻率分析中心</h3>
+                <p class="panel-sub">結合「初始購買資料」與「開始使用後的實際購買／消耗頻率」加權計算，動態輸出 4 種購買建議</p>
+              </div>
+              <div class="search-box" style="max-width: 260px;">
+                <input type="search" id="habitSearchInput" placeholder="搜尋品項或分類..." />
+              </div>
+            </div>
+            <div class="habit-filter-tabs" id="habitFilterTabs">
+              <button class="habit-tab active" data-rec="all">全部品項 <span class="tab-count" id="hCountAll">0</span></button>
+              <button class="habit-tab tab-buy" data-rec="recommend_buy">建議購買 <span class="tab-count" id="hCountBuy">0</span></button>
+              <button class="habit-tab tab-small" data-rec="recommend_small_buy">建議少量購買 <span class="tab-count" id="hCountSmall">0</span></button>
+              <button class="habit-tab tab-confirm" data-rec="needs_confirmation">請使用者確認 <span class="tab-count" id="hCountConfirm">0</span></button>
+              <button class="habit-tab tab-none" data-rec="no_need_to_buy">暫時不需購買 <span class="tab-count" id="hCountNone">0</span></button>
+            </div>
+          </div>
+
+          <div id="habitCardsGrid" class="habit-grid"></div>
+        </section>
+
+        <!-- VIEW 5: IMPORT & HISTORY -->
+        <section class="view" id="view-import">
+          <div class="import-top-grid">
+            <!-- 3-Step Import Wizard -->
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>匯入初始購買習慣／歷史資料</h3>
+                  <p class="panel-sub">支援 CSV（含 Big5/UTF-8）、JSON 與 Excel（.xlsx），系統會自動偵測中文與英文欄位</p>
+                </div>
+              </div>
+
+              <div class="template-bar">
+                <span>下載範例範本：</span>
+                <a class="btn btn-outline btn-sm" href="/api/templates/xlsx" download>Excel (.xlsx)</a>
+                <a class="btn btn-outline btn-sm" href="/api/templates/csv" download>CSV (.csv)</a>
+                <a class="btn btn-outline btn-sm" href="/api/templates/json" download>JSON (.json)</a>
+              </div>
+
+              <div class="upload-dropzone compact" id="importDropzone">
+                <input type="file" id="importFileInput" accept=".csv,.json,.xlsx,.xlsm" hidden />
+                <div class="upload-title">點擊選擇或拖曳您的資料檔案（.csv / .json / .xlsx）</div>
+                <div class="upload-hint" id="importFileNameHint">尚未選擇檔案</div>
+              </div>
+
+              <div id="importStep2" hidden style="margin-top: 18px;">
+                <div class="step-title">步驟 2：確認欄位對應（已自動猜測）</div>
+                <div class="mapping-grid" id="mappingGrid"></div>
+
+                <div class="import-options">
+                  <div class="form-group">
+                    <label for="importSourceSelect">匯入資料類型</label>
+                    <select id="importSourceSelect">
+                      <option value="initial">初始購買習慣資料（建立基準頻率）</option>
+                      <option value="usage">開始使用後的購買／消耗紀錄</option>
+                    </select>
+                  </div>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="importSyncInventory" checked />
+                    <span>同步將尚未用完的最新品項加入「物品庫存」</span>
+                  </label>
+                </div>
+
+                <div class="step-title" style="margin-top: 14px;">資料預覽（前 5 筆）</div>
+                <div class="table-wrap" id="importPreviewTableWrap"></div>
+
+                <div style="margin-top: 14px; display: flex; gap: 10px;">
+                  <button class="btn btn-primary" id="commitImportBtn">確認匯入資料庫</button>
+                  <button class="btn btn-outline" id="cancelImportBtn">取消</button>
+                </div>
+              </div>
+              <div id="importResultBox" class="inline-alert inline-alert-success" hidden></div>
+            </div>
+
+            <!-- Data Management Panel -->
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>資料管理與備份匯出</h3>
+                  <p class="panel-sub">隨時匯出您的庫存與購買習慣，或載入／重設資料</p>
+                </div>
+              </div>
+              <div class="manage-stack">
+                <a class="btn btn-outline btn-full" href="/api/export/json" download>匯出完整 JSON 備份（含習慣分析）</a>
+                <a class="btn btn-outline btn-full" href="/api/export/csv" download>匯出購買歷史 CSV</a>
+                <hr class="divider" />
+                <button class="btn btn-soft btn-full" id="loadDemoBtn">載入展示範例資料（測試 4 種建議與效期）</button>
+                <button class="btn btn-danger-outline btn-full" id="resetDataBtn">清空全部庫存與購買紀錄</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Purchase History Table -->
+          <div class="panel" style="margin-top: 20px;">
+            <div class="panel-header">
+              <div>
+                <h3>完整購買與消耗紀錄</h3>
+                <p class="panel-sub">區分「初始資料」與「使用後紀錄」，供 AI 計算購買頻率</p>
+              </div>
+              <div class="toolbar" style="margin-bottom: 0;">
+                <select id="histSourceFilter" class="filter-select">
+                  <option value="all">全部來源</option>
+                  <option value="initial">初始資料</option>
+                  <option value="usage">使用後紀錄</option>
+                </select>
+                <input type="search" id="histSearchInput" class="filter-input" placeholder="搜尋品名..." />
+                <button type="button" class="btn btn-danger-outline btn-sm" id="clearAllHistoryBtn">清除全部歷史紀錄</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>品名</th>
+                    <th>分類</th>
+                    <th>數量</th>
+                    <th>購買日期</th>
+                    <th>用完日期</th>
+                    <th>資料來源</th>
+                    <th>設定週期</th>
+                    <th>備註</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="手機快捷導覽">
+      <button class="mob-nav-btn active" data-view="dashboard">總覽</button>
+      <button class="mob-nav-btn" data-view="scan">拍發票</button>
+      <button class="mob-nav-btn" data-view="inventory">庫存</button>
+      <button class="mob-nav-btn" data-view="habits">習慣</button>
+      <button class="mob-nav-btn" data-view="import">匯入</button>
+    </nav>
+  </div>
+
+  <!-- Notification Drawer -->
+  <div class="drawer-backdrop" id="notifBackdrop" hidden></div>
+  <aside class="drawer" id="notifDrawer" hidden aria-label="提醒中心">
+    <div class="drawer-header">
+      <h3>智慧提醒中心</h3>
+      <button class="icon-btn" id="closeNotifBtn" aria-label="關閉">✕</button>
+    </div>
+    <div class="drawer-body" id="notifDrawerBody"></div>
+  </aside>
+
+  <!-- Expiry & Notification Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-header">
+        <h3 id="settingsModalTitle">提醒與系統設定</h3>
+        <button class="icon-btn" id="closeSettingsBtn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="ai-status-card" style="justify-content: space-between;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div class="ai-dot ready" id="modalAiDot"></div>
+            <div>
+              <div class="ai-status-title" id="modalAiLabel">後台 AI 引擎就緒</div>
+              <div class="ai-status-sub" id="modalAiDetail">系統會自動調用 AI 模型進行物品歸類與建議</div>
+            </div>
+          </div>
+          <span class="pill pill-emerald">免設定自動運行</span>
+        </div>
+
+        <hr class="divider" />
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="setUrgentDays">緊急即將過期天數（紅燈）</label>
+            <input id="setUrgentDays" type="number" min="0" max="30" value="3" />
+          </div>
+          <div class="form-group">
+            <label for="setWarnDays">注意即將過期天數（黃燈）</label>
+            <input id="setWarnDays" type="number" min="1" max="60" value="7" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" id="enableNotifPermBtn">開啟瀏覽器通知</button>
+        <button class="btn btn-primary" id="saveSettingsBtn">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Action Modal (Edit Item / Confirm Habit / Timeline) -->
+  <div class="modal-backdrop" id="actionModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="actionModalTitle">操作</h3>
+        <button class="icon-btn" id="closeActionModalBtn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body" id="actionModalBody"></div>
+      <div class="modal-footer" id="actionModalFooter"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
