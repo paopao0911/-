@@ -586,11 +586,19 @@ async def _call_gemini(
     if expect_json:
         gen_config["responseMimeType"] = "application/json"
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    headers = {
+        "x-goog-api-key": api_key.strip(),
+        "Content-Type": "application/json",
+    }
     async with httpx.AsyncClient(timeout=45.0) as client:
-        resp = await client.post(url, json={"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_config})
+        resp = await client.post(
+            url,
+            headers=headers,
+            json={"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_config},
+        )
     if resp.status_code >= 400:
-        raise AIProviderError(f"後台雲端 AI 呼叫失敗（HTTP {resp.status_code}）")
+        raise AIProviderError(f"後台雲端 AI 呼叫失敗（HTTP {resp.status_code}）：{resp.text[:240]}")
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 
