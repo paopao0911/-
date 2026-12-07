@@ -82,6 +82,14 @@ def _format_settings_out(warn_days: int, urgent_days: int, ai_engine: dict[str, 
     }
 
 
+@app.middleware("http")
+async def add_static_no_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
 @app.get("/")
 def serve_index():
     return FileResponse(str(STATIC_DIR / "index.html"))

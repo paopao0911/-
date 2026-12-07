@@ -170,7 +170,7 @@ def _env_cloud_config() -> Optional[dict[str, str]]:
             return {
                 "provider": "gemini",
                 "api_key": gemini_key,
-                "model": os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
+                "model": os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
             }
     if backend == "openai" or (not backend and openai_key):
         if openai_key:
@@ -586,17 +586,28 @@ async def _call_gemini(
     if expect_json:
         gen_config["responseMimeType"] = "application/json"
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     headers = {
         "x-goog-api-key": api_key.strip(),
         "Content-Type": "application/json",
     }
+    candidates_to_try = [model]
+    for fb in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+        if fb not in candidates_to_try:
+            candidates_to_try.append(fb)
+
+    resp = None
     async with httpx.AsyncClient(timeout=45.0) as client:
-        resp = await client.post(
-            url,
-            headers=headers,
-            json={"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_config},
-        )
+        for candidate_model in candidates_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
+            resp = await client.post(
+                url,
+                headers=headers,
+                json={"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_config},
+            )
+            if resp.status_code != 404:
+                break
+
+    assert resp is not None
     if resp.status_code >= 400:
         raise AIProviderError(f"後台雲端 AI 呼叫失敗（HTTP {resp.status_code}）：{resp.text[:240]}")
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
