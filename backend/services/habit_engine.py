@@ -237,11 +237,11 @@ def analyze_habits(
         if blended_cycle_days is None or last_purchase_date is None:
             recommendation = "needs_confirmation"
             if last_purchase_date is None:
-                reason = "尚無購買日期紀錄，消耗資訊不足，請使用者確認上次購買日或設定購買週期。"
+                reason = "還沒記到上次買的日期，請幫忙填一下還有剩多少，或大概幾天買一次。"
             else:
                 reason = (
-                    f"目前僅有 {total_records} 筆紀錄且尚無消耗完畢日期或初始購買週期，"
-                    "消耗資訊不足，請使用者確認實際剩餘量或設定購買週期。"
+                    f"目前只有 {total_records} 筆紀錄，還不知道用完的速度，"
+                    "請幫忙確認家裡還有沒有，或設定大概幾天買一次。"
                 )
         else:
             cycle_rounded = max(1.0, round(blended_cycle_days, 1))
@@ -262,8 +262,8 @@ def analyze_habits(
             if current_stock > 0 and days_since_last > cycle_rounded * 2.5 and not recent_activity:
                 recommendation = "needs_confirmation"
                 reason = (
-                    f"距上次購買已過 {days_since_last} 天（超過預估週期 {cycle_rounded:.0f} 天的 2.5 倍），"
-                    f"但系統仍顯示有庫存 {current_stock:g} {unit}，消耗資訊可能未更新，請使用者確認實際庫存。"
+                    f"已經 {days_since_last} 天沒更新了（平常大約 {cycle_rounded:.0f} 天買一次），"
+                    f"但清單還顯示剩 {current_stock:g} {unit}，請幫忙確認家裡還有沒有。"
                 )
             elif (
                 (current_stock <= 0 and (cycle_progress >= 0.70 or last_consumed_date is not None and last_consumed_date >= last_purchase_date))
@@ -273,19 +273,18 @@ def analyze_habits(
                 recommendation = "recommend_buy"
                 if current_stock <= 0:
                     reason = (
-                        f"目前庫存已用盡，且距上次購買已達 {days_since_last} 天"
-                        f"（預估週期 {cycle_rounded:.0f} 天），建議立即補貨。"
+                        f"家裡已經用完了，而且距離上次買已經過了 {days_since_last} 天"
+                        f"（平常大約每 {cycle_rounded:.0f} 天買一次），可以準備補貨囉！"
                     )
                 elif urgent_expiring_qty >= current_stock:
                     reason = (
-                        f"現有庫存 {current_stock:g} {unit}即將於 {urgent_days} 天內全數過期，"
-                        f"依購買頻率（約 {cycle_rounded:.0f} 天/次）建議購買替換。"
+                        f"家裡剩下的 {current_stock:g} {unit} 在 {urgent_days} 天內就要過期了，"
+                        f"平常大約每 {cycle_rounded:.0f} 天會買一次，建議這次順便買新的替換。"
                     )
                 else:
-                    due_text = "已到補貨時點" if days_until_next <= 0 else f"約 {days_until_next} 天後到達補貨時點"
+                    due_text = "差不多就是這兩天要買了" if days_until_next <= 0 else f"再過大約 {days_until_next} 天就該補貨了"
                     reason = (
-                        f"依初始與使用後頻率分析（約 {cycle_rounded:.0f} 天/次），"
-                        f"{due_text}，建議加入本次採買清單。"
+                        f"平常大約每 {cycle_rounded:.0f} 天買一次，{due_text}，建議放進採買清單。"
                     )
             elif (
                 0.60 <= cycle_progress < 0.85
@@ -296,24 +295,23 @@ def analyze_habits(
                 recommendation = "recommend_small_buy"
                 if expiring_soon_qty > 0 and current_stock - expiring_soon_qty <= 0:
                     reason = (
-                        f"現有庫存 {current_stock:g} {unit}即將在 {warn_days} 天內過期，"
-                        "為避免斷貨與浪費，建議先少量購買新鮮品項。"
+                        f"家裡剩下的 {current_stock:g} {unit} 再 {warn_days} 天內就會過期，"
+                        "建議先少量買一點新鮮的，才不會一次買太多浪費。"
                     )
                 elif current_stock <= 0:
                     reason = (
-                        f"庫存已用盡但距上次購買僅 {days_since_last} 天（快於歷史週期 {cycle_rounded:.0f} 天），"
-                        "建議先少量購買並持續記錄消耗。"
+                        f"這次 {days_since_last} 天就用完了（比平常 {cycle_rounded:.0f} 天還快），"
+                        "建議先少量買一點試試看。"
                     )
                 else:
                     reason = (
-                        f"目前週期進度達 {int(cycle_progress * 100)}%（剩餘庫存 {current_stock:g} {unit}），"
-                        f"距離下次建議購買約 {max(days_until_next, 0)} 天，建議少量購買備用。"
+                        f"家裡還剩 {current_stock:g} {unit}，差不多再過 {max(days_until_next, 0)} 天會用完，"
+                        "可以先少量買一點備用。"
                     )
             else:
                 recommendation = "no_need_to_buy"
                 reason = (
-                    f"目前仍有庫存 {current_stock:g} {unit}，且距上次購買僅 {days_since_last} 天"
-                    f"（預估週期 {cycle_rounded:.0f} 天，還有約 {max(days_until_next, 0)} 天），暫時不需購買。"
+                    f"家裡還有 {current_stock:g} {unit}，而且前幾天才剛買過（距離下次補貨大約還有 {max(days_until_next, 0)} 天），先不用買喔！"
                 )
 
         results.append(

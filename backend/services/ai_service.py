@@ -223,8 +223,8 @@ async def get_engine_status() -> dict[str, Any]:
             "mode": "cloud_env",
             "model": cloud["model"],
             "vision_supported": True,
-            "label": "雲端 AI 引擎就緒",
-            "detail": f"後台自動連線中（{cloud['model']}・支援拍照與文字）",
+            "label": "AI 拍照與文字已就緒",
+            "detail": "可以直接拍發票、拍商品或打字記帳",
         }
 
     ollama_model = await _detect_ollama_model()
@@ -234,8 +234,8 @@ async def get_engine_status() -> dict[str, Any]:
             "mode": "ollama",
             "model": ollama_model,
             "vision_supported": True,
-            "label": "本機 AI 模型就緒",
-            "detail": f"後台運行中（{ollama_model}・免金鑰支援拍照與文字）",
+            "label": "本機 AI 已就緒",
+            "detail": "可以直接拍發票、拍商品或打字記帳",
         }
 
     return {
@@ -243,8 +243,8 @@ async def get_engine_status() -> dict[str, Any]:
         "mode": "builtin",
         "model": "builtin-tw-classifier",
         "vision_supported": False,
-        "label": "內建智慧歸類就緒",
-        "detail": "離線即時模式（支援文字自動歸類；啟動 Ollama 可啟用拍照辨識）",
+        "label": "文字分類已就緒",
+        "detail": "可直接打字自動分類；如需拍照辨識請確認雲端設定",
     }
 
 

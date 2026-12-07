@@ -1,9 +1,10 @@
-/* SmartInventoryAI Frontend SPA */
+/* SmartInventoryAI Consumer Frontend SPA */
 
 const state = {
   user: null,
   appBound: false,
   currentView: "dashboard",
+  addSubtab: "scan",
   meta: {
     categories: [],
     storage_locations: [],
@@ -35,11 +36,24 @@ const state = {
 };
 
 const VIEW_HEADERS = {
-  dashboard: ["總覽儀表板", "掌握居家與冰箱物品效期、AI 購買頻率建議與補貨時機"],
-  scan: ["AI 辨識與入庫", "後台 AI 自動辨識物品、歸類並估算保存期限（免任何設定）"],
-  inventory: ["物品庫存與效期", "管理冰箱與居家各位置庫存，追蹤到期倒數與即時消耗"],
-  habits: ["購買習慣與建議", "結合初始資料與使用後頻率，動態提供四種購買建議"],
-  import: ["資料匯入與紀錄", "匯入 CSV / JSON / Excel 初始購買資料，並查閱完整歷史紀錄"],
+  dashboard: ["首頁總覽", "一眼看懂家裡快過期的東西、該買清單與小管家問答"],
+  add: ["記一筆／匯入", "拍發票、打字記帳、手動填寫或匯入表格都在這裡"],
+  inventory: ["家裡有什麼", "查看冰箱與家裡各位置的庫存，快過期會自動提醒"],
+  habits: ["該買什麼", "依你平常買東西的習慣，幫你整理好採買清單"],
+};
+
+const CATEGORY_ICONS = {
+  生鮮蔬果: "🥬",
+  乳製品與蛋: "🥛",
+  肉類與海鮮: "🥩",
+  冷凍食品: "❄️",
+  飲品與茶水: "🍵",
+  調味與乾貨: "🧂",
+  零食與烘焙: "🍪",
+  日用與清潔: "🧻",
+  個人保養與衛浴: "🧴",
+  藥品與保健: "💊",
+  其他居家物品: "📦",
 };
 
 const FIELD_LABELS = [
@@ -50,7 +64,7 @@ const FIELD_LABELS = [
   { key: "unit", label: "單位" },
   { key: "purchase_date", label: "購買日期" },
   { key: "expiry_date", label: "有效期限" },
-  { key: "explicit_cycle_days", label: "平均購買週期(天)" },
+  { key: "explicit_cycle_days", label: "購買週期(天)" },
   { key: "consumed_date", label: "用完日期" },
   { key: "notes", label: "備註" },
 ];
@@ -123,7 +137,28 @@ function habitPillClass(rec) {
   }
 }
 
-function switchView(viewName) {
+function switchAddSubtab(subtab) {
+  state.addSubtab = subtab;
+  document.querySelectorAll("#addSubtabBar .subtab-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.subtab === subtab);
+  });
+  document.querySelectorAll(".add-subpanel").forEach((panel) => {
+    panel.hidden = panel.id !== `addSub-${subtab}`;
+  });
+  if (subtab === "import") {
+    loadHistory();
+  }
+}
+
+function switchView(target) {
+  let viewName = target;
+  let subtab = null;
+  if (target && target.includes(":")) {
+    const parts = target.split(":");
+    viewName = parts[0];
+    subtab = parts[1];
+  }
+
   state.currentView = viewName;
   document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
   document.getElementById(`view-${viewName}`).classList.add("active");
@@ -135,15 +170,20 @@ function switchView(viewName) {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
 
-  const [title, sub] = VIEW_HEADERS[viewName] || ["智庫管家 AI", ""];
+  const [title, sub] = VIEW_HEADERS[viewName] || ["智庫管家", ""];
   document.getElementById("pageTitle").textContent = title;
   document.getElementById("pageSubtitle").textContent = sub;
   document.getElementById("sidebar").classList.remove("open");
 
+  if (viewName === "add" && subtab) {
+    switchAddSubtab(subtab);
+  } else if (viewName === "add" && state.addSubtab === "import") {
+    loadHistory();
+  }
+
   if (viewName === "dashboard") loadDashboard();
   if (viewName === "inventory") loadInventory();
   if (viewName === "habits") loadHabits();
-  if (viewName === "import") loadHistory();
 }
 
 function showAuthScreen() {
@@ -182,10 +222,9 @@ async function enterAuthenticatedApp(user) {
     bindDashboardChat();
     bindSettingsModal();
     bindNotificationDrawer();
-    bindScanView();
+    bindAddView();
     bindInventoryView();
     bindHabitsView();
-    bindImportView();
     state.appBound = true;
   }
 
@@ -248,7 +287,7 @@ function bindAuthEvents() {
         }),
       });
       await enterAuthenticatedApp(res.user);
-      showToast("註冊成功，已為您建立獨立庫存空間！", "success");
+      showToast("建立成功，歡迎開始整理你的居家清單！", "success");
     } catch (err) {
       errBox.hidden = false;
       errBox.textContent = err.message;
@@ -261,7 +300,7 @@ async function handleLogout() {
     await api("/api/auth/logout", { method: "POST" });
   } catch (_) {}
   showAuthScreen();
-  showToast("已登出帳號");
+  showToast("已登出");
 }
 
 async function initApp() {
@@ -289,7 +328,7 @@ function populateMetaSelects() {
   document.getElementById("mCategory").innerHTML = catOptions;
   document.getElementById("mLocation").innerHTML = locOptions;
   document.getElementById("invCategoryFilter").innerHTML = `<option value="all">全部分類</option>${catOptions}`;
-  document.getElementById("invLocationFilter").innerHTML = `<option value="all">全部存放位置</option>${locOptions}`;
+  document.getElementById("invLocationFilter").innerHTML = `<option value="all">放哪裡都看</option>${locOptions}`;
 }
 
 function bindNavigation() {
@@ -305,7 +344,7 @@ function bindNavigation() {
   document.getElementById("mobileMenuBtn").addEventListener("click", () => {
     document.getElementById("sidebar").classList.toggle("open");
   });
-  document.getElementById("quickAddBtn").addEventListener("click", () => switchView("scan"));
+  document.getElementById("quickAddBtn").addEventListener("click", () => switchView("add:scan"));
   document.getElementById("welcomeLoadDemoBtn").addEventListener("click", handleLoadDemo);
   document.getElementById("logoutBtnSidebar").addEventListener("click", handleLogout);
   document.getElementById("logoutBtnTop").addEventListener("click", handleLogout);
@@ -326,18 +365,18 @@ function renderAiStatusIndicators() {
 
   const dot = document.getElementById("sidebarAiDot");
   dot.classList.toggle("ready", Boolean(eng.ready));
-  document.getElementById("sidebarAiLabel").textContent = eng.label || "AI 引擎就緒";
-  document.getElementById("sidebarAiSub").textContent = eng.detail || "後台自動運行中";
+  document.getElementById("sidebarAiLabel").textContent = eng.label || "AI 小幫手已就緒";
+  document.getElementById("sidebarAiSub").textContent = eng.detail || "可以直接拍發票或打字記帳";
   document.getElementById("scanProviderBadge").textContent = eng.vision_supported
-    ? `${eng.label}（支援拍照＋文字）`
-    : `${eng.label}（文字歸類模式）`;
+    ? "📷 可拍發票＋打字"
+    : "✏️ 支援打字分類";
 
   const modalDot = document.getElementById("modalAiDot");
   if (modalDot) modalDot.classList.toggle("ready", Boolean(eng.ready));
   const modalLabel = document.getElementById("modalAiLabel");
-  if (modalLabel) modalLabel.textContent = eng.label || "後台 AI 引擎就緒";
+  if (modalLabel) modalLabel.textContent = eng.label || "AI 小幫手已就緒";
   const modalDetail = document.getElementById("modalAiDetail");
-  if (modalDetail) modalDetail.textContent = eng.detail || "系統會自動調用 AI 模型";
+  if (modalDetail) modalDetail.textContent = eng.detail || "打開就能直接用";
 }
 
 function openSettingsModal() {
@@ -359,7 +398,10 @@ function bindSettingsModal() {
 
   document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
     try {
-      const payload = buildSettingsPayload();
+      const payload = {
+        expiry_urgent_days: parseInt(document.getElementById("setUrgentDays").value || "3", 10),
+        expiry_warn_days: parseInt(document.getElementById("setWarnDays").value || "7", 10),
+      };
       const updated = await api("/api/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -367,7 +409,7 @@ function bindSettingsModal() {
       });
       state.settings = updated;
       renderAiStatusIndicators();
-      showToast("提醒設定已儲存", "success");
+      showToast("提醒天數已更新", "success");
       document.getElementById("settingsModal").hidden = true;
       loadDashboard();
     } catch (err) {
@@ -377,22 +419,15 @@ function bindSettingsModal() {
 
   document.getElementById("enableNotifPermBtn").addEventListener("click", async () => {
     if (!("Notification" in window)) {
-      showToast("此瀏覽器不支援桌面通知", "error");
+      showToast("這個瀏覽器不支援桌面通知", "error");
       return;
     }
     const perm = await Notification.requestPermission();
-    showToast(perm === "granted" ? "已開啟瀏覽器過期通知" : "未授權瀏覽器通知", perm === "granted" ? "success" : "info");
+    showToast(perm === "granted" ? "已開啟過期提醒通知" : "未開啟通知", perm === "granted" ? "success" : "info");
   });
 }
 
-function buildSettingsPayload() {
-  return {
-    expiry_urgent_days: parseInt(document.getElementById("setUrgentDays").value || "3", 10),
-    expiry_warn_days: parseInt(document.getElementById("setWarnDays").value || "7", 10),
-  };
-}
-
-/* ---------------- Dashboard ---------------- */
+/* ---------------- Dashboard & Chat ---------------- */
 
 async function loadDashboard() {
   const data = await api("/api/dashboard");
@@ -402,11 +437,11 @@ async function loadDashboard() {
   document.getElementById("emptyWelcomeBanner").hidden = !(k.active_items_count === 0 && k.history_count === 0);
 
   document.getElementById("kpiActiveCount").textContent = k.active_items_count;
-  document.getElementById("kpiHistorySub").textContent = `累計 ${k.history_count} 筆購買紀錄`;
+  document.getElementById("kpiHistorySub").textContent = `已記過 ${k.history_count} 筆購買紀錄`;
 
   document.getElementById("kpiExpiringCount").textContent = k.expiring_alerts_count;
   document.getElementById("kpiExpiryBreakdown").textContent =
-    `已過期 ${k.expired_count} · 緊急 ${k.urgent_expiring_count} · 注意 ${k.warning_expiring_count}`;
+    `過期 ${k.expired_count} · 緊急 ${k.urgent_expiring_count} · 快到了 ${k.warning_expiring_count}`;
 
   const buyTotal = k.recommend_buy_count + k.recommend_small_buy_count;
   document.getElementById("kpiBuyCount").textContent = buyTotal;
@@ -415,7 +450,6 @@ async function loadDashboard() {
 
   document.getElementById("kpiConfirmCount").textContent = k.needs_confirmation_count;
 
-  // Badges
   const expBadge = document.getElementById("navExpiryBadge");
   expBadge.hidden = k.expiring_alerts_count === 0;
   expBadge.textContent = k.expiring_alerts_count;
@@ -433,19 +467,19 @@ async function loadDashboard() {
   // Expiry Alerts list
   const expBox = document.getElementById("dashboardExpiryList");
   if (!data.expiry_alerts.length) {
-    expBox.innerHTML = `<div class="empty-state">目前沒有即將過期或已過期的物品。</div>`;
+    expBox.innerHTML = `<div class="empty-state">太好了！目前沒有快過期的東西。</div>`;
   } else {
     expBox.innerHTML = data.expiry_alerts
       .map(
         (a) => `
       <div class="alert-row">
         <div>
-          <div class="alert-row-title">${escapeHtml(a.name)} <span class="pill">${escapeHtml(a.storage_location)}</span></div>
-          <div class="alert-row-sub">${escapeHtml(a.category)} · 剩 ${a.quantity} ${escapeHtml(a.unit)} · 效期 ${escapeHtml(a.expiry_date || "未設")}</div>
+          <div class="alert-row-title">${CATEGORY_ICONS[a.category] || "📦"} ${escapeHtml(a.name)} <span class="pill">${escapeHtml(a.storage_location)}</span></div>
+          <div class="alert-row-sub">還剩 ${a.quantity} ${escapeHtml(a.unit)} · 效期 ${escapeHtml(a.expiry_date || "未設定")}</div>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           <span class="pill ${expiryPillClass(a.expiry_status)}">${escapeHtml(a.expiry_label)}</span>
-          <button class="btn btn-outline btn-sm" onclick="quickConsumeItem(${a.item_id})">用完</button>
+          <button class="btn btn-soft btn-sm" onclick="quickConsumeItem(${a.item_id})">用完了</button>
         </div>
       </div>`
       )
@@ -463,7 +497,7 @@ async function loadDashboard() {
 
   const habBox = document.getElementById("dashboardHabitList");
   if (!data.top_habits.length) {
-    habBox.innerHTML = `<div class="empty-state">目前尚無待補貨或待確認品項。</div>`;
+    habBox.innerHTML = `<div class="empty-state">目前沒有急著要買或需要確認的品項。</div>`;
   } else {
     habBox.innerHTML = data.top_habits
       .map(
@@ -479,10 +513,10 @@ async function loadDashboard() {
       .join("");
   }
 
-  // Category Distribution SVG/Bars
+  // Category Distribution Bars
   const chartBox = document.getElementById("categoryChartContainer");
   if (!data.category_distribution.length) {
-    chartBox.innerHTML = `<div class="empty-state">尚無分類統計資料</div>`;
+    chartBox.innerHTML = `<div class="empty-state">還沒有紀錄家裡有什麼東西</div>`;
   } else {
     const maxCount = Math.max(...data.category_distribution.map((c) => c.count), 1);
     chartBox.innerHTML = data.category_distribution
@@ -490,7 +524,7 @@ async function loadDashboard() {
         const pct = Math.round((c.count / maxCount) * 100);
         return `
         <div class="bar-row">
-          <span>${escapeHtml(c.category)}</span>
+          <span>${CATEGORY_ICONS[c.category] || "📦"} ${escapeHtml(c.category)}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
           <strong>${c.count}</strong>
         </div>`;
@@ -502,7 +536,7 @@ async function loadDashboard() {
 function resetChatLogUi() {
   const log = document.getElementById("aiChatLog");
   if (!log) return;
-  log.innerHTML = `<div class="chat-bubble chat-ai">您好！我是您的 AI 庫存管家。您可以直接打字問我「這週應該買什麼？」、「有哪些快過期可以煮晚餐？」或查詢任何物品庫存。</div>`;
+  log.innerHTML = `<div class="chat-bubble chat-ai">嗨！我是你的居家小管家。你可以直接問我「這週應該買什麼？」、「快過期的可以煮什麼？」或查家裡還剩幾瓶牛奶喔！</div>`;
 }
 
 function appendChatBubble(role, text) {
@@ -525,7 +559,7 @@ async function sendAiChatQuestion(rawText) {
   input.value = "";
   sendBtn.disabled = true;
   sendBtn.textContent = "思考中...";
-  const pendingBubble = appendChatBubble("assistant", "正在查詢您的庫存與購買習慣...");
+  const pendingBubble = appendChatBubble("assistant", "正在翻找你的庫存與購買紀錄...");
 
   try {
     const res = await api("/api/ai/chat", {
@@ -568,8 +602,8 @@ function bindDashboardChat() {
   document.getElementById("generateAdviceBtn").addEventListener("click", async () => {
     const btn = document.getElementById("generateAdviceBtn");
     btn.disabled = true;
-    btn.textContent = "分析中...";
-    const pendingBubble = appendChatBubble("assistant", "正在整理今日採買與防浪費摘要...");
+    btn.textContent = "整理中...";
+    const pendingBubble = appendChatBubble("assistant", "正在幫你整理今日採買與防浪費懶人摘要...");
     try {
       const res = await api("/api/ai/advice", {
         method: "POST",
@@ -579,11 +613,11 @@ function bindDashboardChat() {
       pendingBubble.textContent = res.advice;
       state.chatHistory.push({ role: "assistant", content: res.advice });
     } catch (err) {
-      pendingBubble.textContent = `無法產生 AI 摘要：${err.message}`;
+      pendingBubble.textContent = `暫時無法產生摘要：${err.message}`;
       showToast(err.message, "error");
     } finally {
       btn.disabled = false;
-      btn.textContent = "一鍵今日摘要";
+      btn.textContent = "✨ 今日懶人摘要";
     }
   });
 }
@@ -600,28 +634,28 @@ async function openNotificationDrawer() {
   document.getElementById("notifBackdrop").hidden = false;
   document.getElementById("notifDrawer").hidden = false;
   const body = document.getElementById("notifDrawerBody");
-  body.innerHTML = `<div class="empty-state">載入提醒中...</div>`;
+  body.innerHTML = `<div class="empty-state">讀取提醒中...</div>`;
 
   const data = await api("/api/reminders");
   const blocks = [];
 
   if (data.expiry_alerts.length) {
-    blocks.push(`<div class="step-title">效期提醒（${data.expiry_alerts.length}）</div>`);
+    blocks.push(`<div class="step-title">⏰ 快過期提醒（${data.expiry_alerts.length}）</div>`);
     data.expiry_alerts.forEach((a) => {
       blocks.push(`
         <div class="alert-row">
           <div>
             <div class="alert-row-title">${escapeHtml(a.name)}</div>
-            <div class="alert-row-sub">${escapeHtml(a.expiry_label)} · ${escapeHtml(a.storage_location)}</div>
+            <div class="alert-row-sub">${escapeHtml(a.expiry_label)} · 放在${escapeHtml(a.storage_location)}</div>
           </div>
-          <button class="btn btn-outline btn-sm" onclick="snoozeAlert('${escapeHtml(a.alert_key)}')">延後1天</button>
+          <button class="btn btn-outline btn-sm" onclick="snoozeAlert('${escapeHtml(a.alert_key)}')">明天再提醒</button>
         </div>
       `);
     });
   }
 
   if (data.habit_alerts.length) {
-    blocks.push(`<div class="step-title" style="margin-top:8px;">購買習慣建議（${data.habit_alerts.length}）</div>`);
+    blocks.push(`<div class="step-title" style="margin-top:8px;">🛒 採買提醒（${data.habit_alerts.length}）</div>`);
     data.habit_alerts.forEach((h) => {
       blocks.push(`
         <div class="alert-row">
@@ -635,7 +669,7 @@ async function openNotificationDrawer() {
     });
   }
 
-  body.innerHTML = blocks.length ? blocks.join("") : `<div class="empty-state">目前沒有待處理提醒！</div>`;
+  body.innerHTML = blocks.length ? blocks.join("") : `<div class="empty-state">目前沒有待處理的提醒！</div>`;
 }
 
 function closeNotificationDrawer() {
@@ -649,12 +683,12 @@ window.snoozeAlert = async (alertKey) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ alert_key: alertKey, days: 1 }),
   });
-  showToast("已暫緩提醒 1 天");
+  showToast("明天再提醒你");
   openNotificationDrawer();
   loadDashboard();
 };
 
-/* ---------------- AI Scan & Manual Add ---------------- */
+/* ---------------- Merged Add / Scan / Import View ---------------- */
 
 function setScanMode(mode) {
   state.scanMode = mode;
@@ -698,7 +732,13 @@ async function compressImageFile(file, maxDim = 1440, quality = 0.82) {
   }
 }
 
-function bindScanView() {
+function bindAddView() {
+  // Sub-tabs
+  document.querySelectorAll("#addSubtabBar .subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchAddSubtab(btn.dataset.subtab));
+  });
+
+  // Scan / Camera
   const dropzone = document.getElementById("imageDropzone");
   const fileInput = document.getElementById("scanImageInput");
   const cameraReceiptInput = document.getElementById("cameraReceiptInput");
@@ -759,15 +799,62 @@ function bindScanView() {
 
   document.getElementById("fillSampleScanTextBtn").addEventListener("click", () => {
     document.getElementById("scanTextInput").value =
-      "剛去超市買了光泉全脂鮮乳 2 瓶、洗選雞蛋 1 盒、板豆腐 2 盒、奇異果 6 顆、洗碗精補充包 1 袋";
+      "剛去全聯買了光泉全脂鮮乳 2 瓶、洗選雞蛋 1 盒、板豆腐 2 盒、奇異果 6 顆、洗碗精補充包 1 袋";
   });
 
   document.getElementById("runAiRecognizeBtn").addEventListener("click", runAiRecognize);
   document.getElementById("saveAllRecognizedBtn").addEventListener("click", saveAllRecognized);
   document.getElementById("manualItemForm").addEventListener("submit", handleManualAdd);
+
+  // Import & History
+  const importDrop = document.getElementById("importDropzone");
+  const importFileInput = document.getElementById("importFileInput");
+
+  importDrop.addEventListener("click", () => importFileInput.click());
+  importDrop.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    importDrop.classList.add("dragover");
+  });
+  importDrop.addEventListener("dragleave", () => importDrop.classList.remove("dragover"));
+  importDrop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    importDrop.classList.remove("dragover");
+    if (e.dataTransfer.files[0]) uploadPreviewFile(e.dataTransfer.files[0]);
+  });
+
+  importFileInput.addEventListener("change", () => {
+    if (importFileInput.files[0]) uploadPreviewFile(importFileInput.files[0]);
+  });
+
+  document.getElementById("commitImportBtn").addEventListener("click", commitImport);
+  document.getElementById("cancelImportBtn").addEventListener("click", () => {
+    state.importPreview = null;
+    document.getElementById("importStep2").hidden = true;
+    document.getElementById("importFileNameHint").textContent = "還沒選擇檔案";
+  });
+
+  document.getElementById("loadDemoBtn").addEventListener("click", handleLoadDemo);
+  document.getElementById("resetDataBtn").addEventListener("click", handleResetData);
+  document.getElementById("clearAllHistoryBtn").addEventListener("click", handleClearAllHistory);
+  document.getElementById("histSourceFilter").addEventListener("change", (e) => {
+    state.historyFilters.source = e.target.value;
+    loadHistory();
+  });
+  document.getElementById("histSearchInput").addEventListener("input", (e) => {
+    state.historyFilters.q = e.target.value;
+    loadHistory();
+  });
 }
 
 async function setScanImage(rawFile) {
+  const nameLower = (rawFile.name || "").toLowerCase();
+  if (nameLower.endsWith(".csv") || nameLower.endsWith(".xlsx") || nameLower.endsWith(".json")) {
+    showToast("這份看起來是表格檔案，已幫你切到「匯入檔案與紀錄」分頁！", "info");
+    switchAddSubtab("import");
+    uploadPreviewFile(rawFile);
+    return;
+  }
+
   const origKb = Math.round(rawFile.size / 1024);
   const compressed = await compressImageFile(rawFile);
   const newKb = Math.round(compressed.size / 1024);
@@ -777,7 +864,7 @@ async function setScanImage(rawFile) {
   if (hintEl) {
     hintEl.textContent =
       compressed !== rawFile
-        ? `已自動最佳化圖片 (${origKb} KB → ${newKb} KB)`
+        ? `已自動調整成好辨識的大小 (${origKb} KB → ${newKb} KB)`
         : `圖片大小：${newKb} KB`;
   }
 
@@ -808,14 +895,14 @@ async function runAiRecognize() {
 
   if (!state.scanImageFile && !text) {
     errBox.hidden = false;
-    errBox.textContent = "請先拍照上傳發票／物品圖片，或輸入文字描述。";
+    errBox.textContent = "請先拍張發票或商品照，或是打字寫一下買了什麼。";
     return;
   }
 
   const btn = document.getElementById("runAiRecognizeBtn");
   const btnText = document.getElementById("recognizeBtnText");
   btn.disabled = true;
-  btnText.textContent = state.scanMode === "receipt" ? "AI 解析發票明細中..." : "AI 辨識與歸類中...";
+  btnText.textContent = state.scanMode === "receipt" ? "正在看發票明細..." : "AI 辨識整理中...";
 
   try {
     const formData = new FormData();
@@ -835,7 +922,7 @@ async function runAiRecognize() {
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
-    btnText.textContent = "開始 AI 辨識與自動歸類";
+    btnText.textContent = "✨ 開始自動辨識分類";
   }
 }
 
@@ -846,7 +933,7 @@ function renderRecognizedItems(summary) {
 
   if (!state.recognizedItems.length) {
     panel.hidden = false;
-    grid.innerHTML = `<div class="empty-state">AI 未能辨識出明確物品，請嘗試更清楚的照片或補充文字。</div>`;
+    grid.innerHTML = `<div class="empty-state">這次沒有看清楚品項，可以換張比較近的照片，或用打字補充喔。</div>`;
     return;
   }
 
@@ -864,8 +951,8 @@ function renderRecognizedItems(summary) {
       (item, idx) => `
     <div class="recognized-card" data-idx="${idx}">
       <div class="recognized-card-head">
-        <span class="pill pill-teal">信心度 ${Math.round((item.confidence || 0.85) * 100)}%</span>
-        <button type="button" class="btn btn-text btn-sm" onclick="removeRecognizedItem(${idx})">移除</button>
+        <span class="pill pill-teal">${CATEGORY_ICONS[item.category] || "📦"} ${escapeHtml(item.category)}</span>
+        <button type="button" class="btn btn-text btn-sm" onclick="removeRecognizedItem(${idx})">移除這項</button>
       </div>
       <div class="form-group">
         <label>品名</label>
@@ -873,11 +960,11 @@ function renderRecognizedItems(summary) {
       </div>
       <div class="form-row-2">
         <div class="form-group">
-          <label>AI 自動分類</label>
+          <label>分類</label>
           <select class="rec-cat">${catOptions(item.category)}</select>
         </div>
         <div class="form-group">
-          <label>存放位置</label>
+          <label>放哪裡</label>
           <select class="rec-loc">${locOptions(item.storage_location)}</select>
         </div>
       </div>
@@ -892,11 +979,11 @@ function renderRecognizedItems(summary) {
         </div>
       </div>
       <div class="form-group">
-        <label>預估有效期限（${item.expiry_source === "packaging" ? "包裝辨識" : "AI 推估"}）</label>
+        <label>預估什麼時候過期（${item.expiry_source === "packaging" ? "包裝上的日期" : "幫你預估"}）</label>
         <input class="rec-exp" type="date" value="${escapeHtml(item.suggested_expiry_date || "")}" />
       </div>
       <div class="form-group">
-        <label>保存建議</label>
+        <label>保存小提醒</label>
         <input class="rec-tip" value="${escapeHtml(item.storage_tip || "")}" />
       </div>
     </div>`
@@ -939,7 +1026,7 @@ async function saveAllRecognized() {
     });
     saved += 1;
   }
-  showToast(`已成功入庫 ${saved} 項物品並同步更新購買習慣！`, "success");
+  showToast(`太好了！已把 ${saved} 項東西放進家裡清單`, "success");
   state.recognizedItems = [];
   document.getElementById("recognizedResultsPanel").hidden = true;
   document.getElementById("scanTextInput").value = "";
@@ -969,7 +1056,7 @@ async function handleManualAdd(e) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    showToast(`已新增「${payload.name}」`, "success");
+    showToast(`已記下「${payload.name}」`, "success");
     e.target.reset();
     document.getElementById("mPurchaseDate").value = todayIso();
     document.getElementById("mQty").value = "1";
@@ -980,7 +1067,7 @@ async function handleManualAdd(e) {
   }
 }
 
-/* ---------------- Inventory View ---------------- */
+/* ---------------- Inventory View (Card Grid) ---------------- */
 
 function bindInventoryView() {
   document.getElementById("invSearchInput").addEventListener("input", (e) => {
@@ -1020,51 +1107,55 @@ async function loadInventory() {
   });
   const data = await api(`/api/items?${params.toString()}`);
   state.inventory = data.items || [];
-  renderInventoryTable();
+  renderInventoryGrid();
 }
 
-function renderInventoryTable() {
-  const tbody = document.getElementById("inventoryTableBody");
+function renderInventoryGrid() {
+  const grid = document.getElementById("inventoryCardGrid");
   if (!state.inventory.length) {
-    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state">目前篩選條件下沒有物品</div></td></tr>`;
+    grid.innerHTML = `<div class="panel empty-state" style="grid-column: 1 / -1;">目前這個分類下沒有東西，去「記一筆／匯入」新增看看吧！</div>`;
     return;
   }
 
-  tbody.innerHTML = state.inventory
+  grid.innerHTML = state.inventory
     .map(
       (item) => `
-    <tr>
-      <td>
-        <strong>${escapeHtml(item.name)}</strong>
-        <span class="pill" style="margin-left:6px;">${escapeHtml(item.storage_location)}</span>
-        ${item.ai_notes ? `<div class="alert-row-sub">${escapeHtml(item.ai_notes)}</div>` : ""}
-      </td>
-      <td><span class="pill pill-teal">${escapeHtml(item.category)}</span></td>
-      <td>
+    <div class="inv-card">
+      <div class="inv-card-top">
+        <div>
+          <div class="inv-card-title">${CATEGORY_ICONS[item.category] || "📦"} ${escapeHtml(item.name)}</div>
+          <div class="inv-card-sub">${escapeHtml(item.category)} · 放在「${escapeHtml(item.storage_location)}」</div>
+        </div>
+        <span class="pill ${expiryPillClass(item.expiry_status)}">${escapeHtml(item.expiry_label)}</span>
+      </div>
+
+      <div class="inv-card-meta">
+        <span style="font-size:0.84rem; color:var(--text-muted);">目前剩下</span>
         <div class="qty-control">
           <button class="qty-btn" onclick="adjustItemQty(${item.id}, -1)">-</button>
           <span><strong>${item.quantity}</strong> ${escapeHtml(item.unit)}</span>
           <button class="qty-btn" onclick="adjustItemQty(${item.id}, 1)">+</button>
         </div>
-      </td>
-      <td>${escapeHtml(item.purchase_date || "-")}</td>
-      <td>
-        <div>${escapeHtml(item.expiry_date || "未設定")}</div>
-        <span class="pill ${expiryPillClass(item.expiry_status)}">${escapeHtml(item.expiry_label)}</span>
-      </td>
-      <td>
-        <div class="row-actions">
-          ${
-            item.status === "active"
-              ? `<button class="btn btn-soft btn-sm" onclick="quickConsumeItem(${item.id})">用完了</button>`
-              : ""
-          }
-          <button class="btn btn-outline btn-sm" onclick="openRestockModal(${item.id})">補貨</button>
-          <button class="btn btn-outline btn-sm" onclick="openEditItemModal(${item.id})">編輯</button>
-          <button class="btn btn-danger-outline btn-sm" onclick="deleteItem(${item.id})">刪除</button>
-        </div>
-      </td>
-    </tr>`
+      </div>
+
+      <div class="inv-card-dates">
+        <span>購買日：${escapeHtml(item.purchase_date || "-")}</span>
+        <span>到期日：${escapeHtml(item.expiry_date || "未設定")}</span>
+      </div>
+
+      ${item.ai_notes ? `<div class="inv-card-note">💡 ${escapeHtml(item.ai_notes)}</div>` : ""}
+
+      <div class="row-actions">
+        ${
+          item.status === "active"
+            ? `<button class="btn btn-soft btn-sm" onclick="quickConsumeItem(${item.id})">✓ 用完了</button>`
+            : ""
+        }
+        <button class="btn btn-outline btn-sm" onclick="openRestockModal(${item.id})">+ 又買了</button>
+        <button class="btn btn-outline btn-sm" onclick="openEditItemModal(${item.id})">編輯</button>
+        <button class="btn btn-danger-outline btn-sm" onclick="deleteItem(${item.id})">刪除</button>
+      </div>
+    </div>`
     )
     .join("");
 }
@@ -1095,14 +1186,14 @@ window.quickConsumeItem = async (id) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
   });
-  showToast("已標記用完，並同步更新消耗日期供 AI 學習頻率", "success");
+  showToast("已記下用完了，之後算補貨時間會更準喔！", "success");
   if (state.currentView === "inventory") loadInventory();
   loadDashboard();
 };
 
 window.deleteItem = async (id) => {
   await api(`/api/items/${id}`, { method: "DELETE" });
-  showToast("已刪除物品");
+  showToast("已刪除");
   loadInventory();
   loadDashboard();
 };
@@ -1111,17 +1202,17 @@ window.openRestockModal = (id) => {
   const item = state.inventory.find((x) => x.id === id);
   if (!item) return;
   openActionModal(
-    `補貨入庫：${item.name}`,
+    `又買了：${item.name}`,
     `
     <div class="form-grid">
       <div class="form-row-2">
-        <div class="form-group"><label>補貨數量 (${escapeHtml(item.unit)})</label><input id="actRestockQty" type="number" step="0.5" min="0.5" value="1" /></div>
-        <div class="form-group"><label>購買日期</label><input id="actRestockDate" type="date" value="${todayIso()}" /></div>
+        <div class="form-group"><label>這次買幾個 (${escapeHtml(item.unit)})</label><input id="actRestockQty" type="number" step="0.5" min="0.5" value="1" /></div>
+        <div class="form-group"><label>哪天買的</label><input id="actRestockDate" type="date" value="${todayIso()}" /></div>
       </div>
-      <div class="form-group"><label>新有效期限（選填）</label><input id="actRestockExp" type="date" value="${escapeHtml(item.expiry_date || "")}" /></div>
-      <div class="form-group"><label>備註</label><input id="actRestockNotes" value="補貨入庫" /></div>
+      <div class="form-group"><label>新的過期日（可不填）</label><input id="actRestockExp" type="date" value="${escapeHtml(item.expiry_date || "")}" /></div>
+      <div class="form-group"><label>備註</label><input id="actRestockNotes" value="補貨" /></div>
     </div>`,
-    `<button class="btn btn-primary" id="confirmRestockBtn">確認補貨（記錄使用後購買）</button>`
+    `<button class="btn btn-primary" id="confirmRestockBtn">儲存到清單</button>`
   );
   document.getElementById("confirmRestockBtn").addEventListener("click", async () => {
     await api(`/api/items/${id}/restock`, {
@@ -1135,7 +1226,7 @@ window.openRestockModal = (id) => {
       }),
     });
     closeActionModal();
-    showToast("補貨成功並已更新購買頻率", "success");
+    showToast("已更新庫存與購買紀錄", "success");
     loadInventory();
     loadDashboard();
   });
@@ -1152,13 +1243,13 @@ window.openEditItemModal = (id) => {
     .join("");
 
   openActionModal(
-    `編輯物品：${item.name}`,
+    `編輯：${item.name}`,
     `
     <div class="form-grid">
-      <div class="form-group"><label>物品名稱</label><input id="editName" value="${escapeHtml(item.name)}" /></div>
+      <div class="form-group"><label>品名</label><input id="editName" value="${escapeHtml(item.name)}" /></div>
       <div class="form-row-2">
         <div class="form-group"><label>分類</label><select id="editCat">${catOptions}</select></div>
-        <div class="form-group"><label>存放位置</label><select id="editLoc">${locOptions}</select></div>
+        <div class="form-group"><label>放哪裡</label><select id="editLoc">${locOptions}</select></div>
       </div>
       <div class="form-row-2">
         <div class="form-group"><label>數量</label><input id="editQty" type="number" step="0.5" min="0" value="${item.quantity}" /></div>
@@ -1166,7 +1257,7 @@ window.openEditItemModal = (id) => {
       </div>
       <div class="form-row-2">
         <div class="form-group"><label>購買日期</label><input id="editPDate" type="date" value="${escapeHtml(item.purchase_date || "")}" /></div>
-        <div class="form-group"><label>有效期限</label><input id="editExp" type="date" value="${escapeHtml(item.expiry_date || "")}" /></div>
+        <div class="form-group"><label>過期日</label><input id="editExp" type="date" value="${escapeHtml(item.expiry_date || "")}" /></div>
       </div>
       <div class="form-group"><label>備註</label><input id="editNotes" value="${escapeHtml(item.ai_notes || "")}" /></div>
     </div>`,
@@ -1188,13 +1279,13 @@ window.openEditItemModal = (id) => {
       }),
     });
     closeActionModal();
-    showToast("物品已更新", "success");
+    showToast("已儲存變更", "success");
     loadInventory();
     loadDashboard();
   });
 };
 
-/* ---------------- Habits Center ---------------- */
+/* ---------------- Habits Center (該買什麼) ---------------- */
 
 function bindHabitsView() {
   document.querySelectorAll("#habitFilterTabs .habit-tab").forEach((tab) => {
@@ -1232,24 +1323,22 @@ async function loadHabits() {
 function renderHabitsGrid() {
   const grid = document.getElementById("habitCardsGrid");
   if (!state.habits.length) {
-    grid.innerHTML = `<div class="panel empty-state">目前沒有符合條件的購買習慣品項，請先新增物品或匯入初始購買資料。</div>`;
+    grid.innerHTML = `<div class="panel empty-state" style="grid-column: 1 / -1;">目前沒有東西需要分析，先到「記一筆／匯入」記幾筆購買紀錄吧！</div>`;
     return;
   }
 
   grid.innerHTML = state.habits
     .map((h) => {
       const pct = h.cycle_progress !== null ? Math.min(100, Math.round(h.cycle_progress * 100)) : 0;
-      const initText = h.initial_cycle_days ? `${h.initial_cycle_days} 天` : "無";
-      const usageText = h.usage_cycle_days ? `${h.usage_cycle_days} 天` : "尚無";
-      const blendedText = h.blended_cycle_days ? `${h.blended_cycle_days} 天` : "待確認";
-      const usageWeightPct = Math.round((h.usage_weight || 0) * 100);
+      const blendedText = h.blended_cycle_days ? `約 ${h.blended_cycle_days} 天` : "還不確定";
+      const nextText = h.estimated_next_purchase_date || "待確認";
 
       return `
       <div class="habit-card">
         <div class="habit-card-top">
           <div>
-            <div class="habit-title">${escapeHtml(h.item_name)}</div>
-            <div class="alert-row-sub">${escapeHtml(h.category)} · 目前庫存 ${h.current_stock} ${escapeHtml(h.unit)} · 紀錄 ${h.total_records} 筆（初始 ${h.initial_record_count} / 使用後 ${h.usage_record_count}）</div>
+            <div class="habit-title">${CATEGORY_ICONS[h.category] || "📦"} ${escapeHtml(h.item_name)}</div>
+            <div class="alert-row-sub">${escapeHtml(h.category)} · 參考了 ${h.total_records} 筆紀錄（舊紀錄 ${h.initial_record_count} / 平常 ${h.usage_record_count}）</div>
           </div>
           <span class="pill ${habitPillClass(h.recommendation)}">${escapeHtml(h.recommendation_label)}</span>
         </div>
@@ -1258,16 +1347,16 @@ function renderHabitsGrid() {
 
         <div class="habit-metrics">
           <div class="metric-box">
-            <div class="metric-label">初始基準週期</div>
-            <div class="metric-val">${initText}</div>
+            <div class="metric-label">家裡現在還剩</div>
+            <div class="metric-val">${h.current_stock} ${escapeHtml(h.unit)}</div>
           </div>
           <div class="metric-box">
-            <div class="metric-label">使用後實際頻率</div>
-            <div class="metric-val">${usageText}</div>
-          </div>
-          <div class="metric-box">
-            <div class="metric-label">綜合週期（使用權重 ${usageWeightPct}%）</div>
+            <div class="metric-label">平常多久買一次</div>
             <div class="metric-val">${blendedText}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">預計下次要買</div>
+            <div class="metric-val">${escapeHtml(nextText)}</div>
           </div>
         </div>
 
@@ -1276,8 +1365,8 @@ function renderHabitsGrid() {
             ? `
         <div class="progress-wrap">
           <div style="display:flex; justify-content:space-between;">
-            <span>距離上次購買已過 ${h.days_since_last_purchase ?? 0} 天</span>
-            <span>預估下次：${escapeHtml(h.estimated_next_purchase_date || "-")}</span>
+            <span>距離上次買已經過了 ${h.days_since_last_purchase ?? 0} 天</span>
+            <span>使用進度 ${pct}%</span>
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>`
@@ -1285,9 +1374,9 @@ function renderHabitsGrid() {
         }
 
         <div class="row-actions">
-          <button class="btn btn-soft btn-sm" onclick="openHabitConfirmModal('${escapeHtml(h.normalized_name)}', '${escapeHtml(h.item_name)}', ${h.current_stock}, '${escapeHtml(h.unit)}', ${h.blended_cycle_days || 14})">確認消耗／設定週期</button>
-          <button class="btn btn-outline btn-sm" onclick="openHabitRestockModal('${escapeHtml(h.item_name)}', '${escapeHtml(h.category)}', '${escapeHtml(h.unit)}', ${h.avg_purchase_qty})">記錄本次購買</button>
-          <button class="btn btn-outline btn-sm" onclick="openTimelineModal('${escapeHtml(h.normalized_name)}', '${escapeHtml(h.item_name)}')">購買時間軸</button>
+          <button class="btn btn-soft btn-sm" onclick="openHabitConfirmModal('${escapeHtml(h.normalized_name)}', '${escapeHtml(h.item_name)}', ${h.current_stock}, '${escapeHtml(h.unit)}', ${h.blended_cycle_days || 14})">幫忙確認剩多少</button>
+          <button class="btn btn-outline btn-sm" onclick="openHabitRestockModal('${escapeHtml(h.item_name)}', '${escapeHtml(h.category)}', '${escapeHtml(h.unit)}', ${h.avg_purchase_qty})">+ 記一次新購買</button>
+          <button class="btn btn-outline btn-sm" onclick="openTimelineModal('${escapeHtml(h.normalized_name)}', '${escapeHtml(h.item_name)}')">以前買過幾次</button>
         </div>
       </div>`;
     })
@@ -1296,30 +1385,30 @@ function renderHabitsGrid() {
 
 window.openHabitConfirmModal = (norm, name, stock, unit, defaultCycle) => {
   openActionModal(
-    `確認消耗資訊：${name}`,
+    `幫忙確認：${name}`,
     `
     <div class="form-grid">
-      <p style="margin:0; color:#475569; font-size:0.88rem;">當消耗資訊不足或系統庫存與實際不符時，您可以直接在此確認或補充平均購買週期：</p>
+      <p style="margin:0; color:#475569; font-size:0.88rem;">告訴小管家家裡目前的真實情況，之後算什麼時候該買會更準喔！</p>
       <div class="form-group">
-        <label>選擇確認方式</label>
+        <label>現在的狀況是</label>
         <select id="confirmActionSelect">
-          <option value="mark_consumed">已全部用完（標記庫存為 0 並記錄消耗日期）</option>
-          <option value="confirm_stock">更新實際剩餘庫存數量</option>
-          <option value="set_cycle">設定平均購買週期天數</option>
+          <option value="mark_consumed">家裡已經全部用完了</option>
+          <option value="confirm_stock">家裡還有剩（幫我改一下數量）</option>
+          <option value="set_cycle">我直接告訴你大概幾天買一次</option>
         </select>
       </div>
       <div class="form-row-2">
         <div class="form-group">
-          <label>實際剩餘數量 (${escapeHtml(unit)})</label>
+          <label>家裡還剩多少 (${escapeHtml(unit)})</label>
           <input id="confirmActualStock" type="number" step="0.5" min="0" value="${stock}" />
         </div>
         <div class="form-group">
-          <label>平均購買週期 (天)</label>
+          <label>大概幾天買一次</label>
           <input id="confirmCycleDays" type="number" min="1" value="${Math.round(defaultCycle)}" />
         </div>
       </div>
     </div>`,
-    `<button class="btn btn-primary" id="submitHabitConfirmBtn">確認更新</button>`
+    `<button class="btn btn-primary" id="submitHabitConfirmBtn">確定更新</button>`
   );
 
   document.getElementById("submitHabitConfirmBtn").addEventListener("click", async () => {
@@ -1336,7 +1425,7 @@ window.openHabitConfirmModal = (norm, name, stock, unit, defaultCycle) => {
       }),
     });
     closeActionModal();
-    showToast("已更新消耗與購買週期設定", "success");
+    showToast("已更新！建議已經重新算好了", "success");
     loadHabits();
     loadDashboard();
   });
@@ -1344,16 +1433,16 @@ window.openHabitConfirmModal = (norm, name, stock, unit, defaultCycle) => {
 
 window.openHabitRestockModal = (name, category, unit, avgQty) => {
   openActionModal(
-    `記錄使用後購買：${name}`,
+    `記一次新購買：${name}`,
     `
     <div class="form-grid">
       <div class="form-row-2">
-        <div class="form-group"><label>購買數量 (${escapeHtml(unit)})</label><input id="hBuyQty" type="number" step="0.5" min="0.5" value="${avgQty || 1}" /></div>
-        <div class="form-group"><label>購買日期</label><input id="hBuyDate" type="date" value="${todayIso()}" /></div>
+        <div class="form-group"><label>買了多少 (${escapeHtml(unit)})</label><input id="hBuyQty" type="number" step="0.5" min="0.5" value="${avgQty || 1}" /></div>
+        <div class="form-group"><label>哪天買的</label><input id="hBuyDate" type="date" value="${todayIso()}" /></div>
       </div>
-      <div class="form-group"><label>有效期限（選填）</label><input id="hBuyExp" type="date" /></div>
+      <div class="form-group"><label>什麼時候過期（可不填）</label><input id="hBuyExp" type="date" /></div>
     </div>`,
-    `<button class="btn btn-primary" id="submitHabitBuyBtn">儲存並加入庫存</button>`
+    `<button class="btn btn-primary" id="submitHabitBuyBtn">存進家裡清單</button>`
   );
 
   document.getElementById("submitHabitBuyBtn").addEventListener("click", async () => {
@@ -1369,18 +1458,18 @@ window.openHabitRestockModal = (name, category, unit, avgQty) => {
         expiry_date: document.getElementById("hBuyExp").value || null,
         record_purchase_history: true,
         history_source: "usage",
-        ai_notes: "從購買習慣中心補貨",
+        ai_notes: "從採買清單補貨",
       }),
     });
     closeActionModal();
-    showToast(`已記錄「${name}」購買並同步入庫`, "success");
+    showToast(`已記下新買的「${name}」`, "success");
     loadHabits();
     loadDashboard();
   });
 };
 
 window.openTimelineModal = async (norm, name) => {
-  openActionModal(`購買頻率時間軸：${name}`, `<div class="empty-state">載入中...</div>`, "");
+  openActionModal(`過去買過紀錄：${name}`, `<div class="empty-state">讀取中...</div>`, "");
   const data = await api(`/api/habits/${encodeURIComponent(norm)}/history`);
   const rows = data.history || [];
   document.getElementById("actionModalBody").innerHTML = rows.length
@@ -1391,75 +1480,35 @@ window.openTimelineModal = async (norm, name) => {
         <div>
           <div class="alert-row-title">${escapeHtml(r.purchase_date)} · ${r.quantity} ${escapeHtml(r.unit)}</div>
           <div class="alert-row-sub">
-            ${r.consumed_date ? `用完日：${escapeHtml(r.consumed_date)}` : "尚未記錄用完日"}
-            ${r.explicit_cycle_days ? ` · 設定週期 ${r.explicit_cycle_days} 天` : ""}
+            ${r.consumed_date ? `用完日期：${escapeHtml(r.consumed_date)}` : "還沒記用完日期"}
+            ${r.explicit_cycle_days ? ` · 設定 ${r.explicit_cycle_days} 天買一次` : ""}
             ${r.notes ? ` · ${escapeHtml(r.notes)}` : ""}
           </div>
         </div>
         <span class="pill ${r.source === "initial" ? "pill-indigo" : "pill-teal"}">
-          ${r.source === "initial" ? "初始資料" : "使用後紀錄"}
+          ${r.source === "initial" ? "舊紀錄" : "平常紀錄"}
         </span>
       </div>`
         )
         .join("")
-    : `<div class="empty-state">尚無歷史紀錄</div>`;
+    : `<div class="empty-state">還沒有紀錄</div>`;
 };
 
-/* ---------------- Import & History View ---------------- */
-
-function bindImportView() {
-  const drop = document.getElementById("importDropzone");
-  const fileInput = document.getElementById("importFileInput");
-
-  drop.addEventListener("click", () => fileInput.click());
-  drop.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    drop.classList.add("dragover");
-  });
-  drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
-  drop.addEventListener("drop", (e) => {
-    e.preventDefault();
-    drop.classList.remove("dragover");
-    if (e.dataTransfer.files[0]) uploadPreviewFile(e.dataTransfer.files[0]);
-  });
-
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files[0]) uploadPreviewFile(fileInput.files[0]);
-  });
-
-  document.getElementById("commitImportBtn").addEventListener("click", commitImport);
-  document.getElementById("cancelImportBtn").addEventListener("click", () => {
-    state.importPreview = null;
-    document.getElementById("importStep2").hidden = true;
-    document.getElementById("importFileNameHint").textContent = "尚未選擇檔案";
-  });
-
-  document.getElementById("loadDemoBtn").addEventListener("click", handleLoadDemo);
-  document.getElementById("resetDataBtn").addEventListener("click", handleResetData);
-  document.getElementById("clearAllHistoryBtn").addEventListener("click", handleClearAllHistory);
-  document.getElementById("histSourceFilter").addEventListener("change", (e) => {
-    state.historyFilters.source = e.target.value;
-    loadHistory();
-  });
-  document.getElementById("histSearchInput").addEventListener("input", (e) => {
-    state.historyFilters.q = e.target.value;
-    loadHistory();
-  });
-}
+/* ---------------- File Import & History Helpers ---------------- */
 
 async function uploadPreviewFile(file) {
   document.getElementById("importResultBox").hidden = true;
-  document.getElementById("importFileNameHint").textContent = `解析中：${file.name}...`;
+  document.getElementById("importFileNameHint").textContent = `正在讀取：${file.name}...`;
   const formData = new FormData();
   formData.append("file", file);
 
   try {
     const preview = await api("/api/import/preview", { method: "POST", body: formData });
     state.importPreview = preview;
-    document.getElementById("importFileNameHint").textContent = `${preview.filename}（共 ${preview.total_rows} 筆資料）`;
+    document.getElementById("importFileNameHint").textContent = `${preview.filename}（共 ${preview.total_rows} 筆）`;
     renderImportStep2(preview);
   } catch (err) {
-    document.getElementById("importFileNameHint").textContent = "解析失敗";
+    document.getElementById("importFileNameHint").textContent = "讀取失敗";
     showToast(err.message, "error");
   }
 }
@@ -1514,14 +1563,14 @@ async function commitImport() {
     });
     const box = document.getElementById("importResultBox");
     box.hidden = false;
-    box.textContent = `匯入成功！共寫入 ${res.imported_history_count} 筆購買歷史、同步建立 ${res.synced_inventory_count} 項在庫物品` +
-      (res.skipped_count ? `（略過 ${res.skipped_count} 筆）` : "");
+    box.textContent = `匯入成功！一共放進了 ${res.imported_history_count} 筆購買紀錄，也同步把 ${res.synced_inventory_count} 項東西放進家裡庫存了` +
+      (res.skipped_count ? `（略過 ${res.skipped_count} 筆空白資料）` : "");
     document.getElementById("importStep2").hidden = true;
     state.importPreview = null;
     document.getElementById("importFileInput").value = "";
     loadHistory();
     loadDashboard();
-    showToast("初始／歷史資料匯入完成", "success");
+    showToast("檔案匯入完成！", "success");
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -1536,7 +1585,7 @@ async function loadHistory() {
   state.history = data.history || [];
   const tbody = document.getElementById("historyTableBody");
   if (!state.history.length) {
-    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state">尚無購買紀錄</div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state">目前還沒有過去的購買紀錄</div></td></tr>`;
     return;
   }
   tbody.innerHTML = state.history
@@ -1550,7 +1599,7 @@ async function loadHistory() {
       <td>${escapeHtml(h.consumed_date || "-")}</td>
       <td>
         <span class="pill ${h.source === "initial" ? "pill-indigo" : "pill-teal"}">
-          ${h.source === "initial" ? "初始資料" : "使用後紀錄"}
+          ${h.source === "initial" ? "舊紀錄" : "平常紀錄"}
         </span>
       </td>
       <td>${h.explicit_cycle_days ? `${h.explicit_cycle_days} 天` : "-"}</td>
@@ -1563,22 +1612,22 @@ async function loadHistory() {
 
 window.deleteHistory = async (id) => {
   await api(`/api/history/${id}`, { method: "DELETE" });
-  showToast("已刪除歷史紀錄");
+  showToast("已刪除這筆紀錄");
   loadHistory();
   loadDashboard();
 };
 
 async function handleLoadDemo() {
   await api("/api/demo/load", { method: "POST" });
-  showToast("已載入展示範例資料！", "success");
+  showToast("已載入示範資料！可以點去各頁逛逛", "success");
   loadDashboard();
   if (state.currentView === "inventory") loadInventory();
   if (state.currentView === "habits") loadHabits();
-  if (state.currentView === "import") loadHistory();
+  if (state.currentView === "add") loadHistory();
 }
 
 async function handleClearAllHistory() {
-  if (!confirm("確定要清除目前帳號的全部購買與消耗歷史紀錄嗎？（在庫物品會保留，此操作無法復原）")) return;
+  if (!confirm("確定要清除這個帳號全部的購買歷史紀錄嗎？（目前家裡還有哪些庫存會保留，不會不見）")) return;
   try {
     const res = await api("/api/history", { method: "DELETE" });
     showToast(`已清除 ${res.deleted_count} 筆歷史紀錄`, "success");
@@ -1590,7 +1639,7 @@ async function handleClearAllHistory() {
 }
 
 async function handleResetData() {
-  if (!confirm("確定要清空所有庫存與購買習慣資料嗎？（提醒天數設定會保留）")) return;
+  if (!confirm("確定要清空這個帳號的全部庫存與購買紀錄嗎？")) return;
   await api("/api/demo/reset", { method: "POST" });
   showToast("已清空全部資料");
   loadDashboard();
