@@ -21,10 +21,13 @@ from backend.auth import (
     delete_session,
     extract_token,
     get_current_user,
+    get_google_client_id,
     get_optional_user,
+    login_or_register_google_user,
     register_user,
     set_session_cookie,
     validate_username,
+    verify_google_id_token,
     verify_password,
 )
 from backend.database import (
@@ -32,6 +35,7 @@ from backend.database import (
     get_connection,
     get_user_thresholds,
     init_db,
+    is_postgres,
     normalize_name,
     now_iso,
 )
@@ -40,6 +44,7 @@ from backend.models import (
     AIChatRequest,
     CATEGORIES,
     ConsumeRequest,
+    GoogleLoginRequest,
     HabitConfirmRequest,
     ImportCommitRequest,
     ItemCreate,
@@ -111,6 +116,16 @@ def get_meta():
 
 # ---------------- Authentication ---------------- #
 
+@app.get("/api/auth/config")
+def auth_config():
+    cid = get_google_client_id()
+    return {
+        "google_client_id": cid or None,
+        "google_login_enabled": bool(cid),
+        "persistent_db": is_postgres(),
+    }
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     user = get_optional_user(request)
@@ -129,7 +144,7 @@ def auth_register(payload: RegisterRequest, response: Response):
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    set_session_cookie(response, token)
+    set_session_cookie(response, token, remember_me=payload.remember_me)
     return {"authenticated": True, "user": user}
 
 
@@ -138,24 +153,57 @@ def auth_login(payload: LoginRequest, response: Response):
     try:
         clean_username = validate_username(payload.username)
     except ValueError:
-        raise HTTPException(status_code=401, detail="帳號或密碼錯誤。")
+        raise HTTPException(status_code=401, detail="信箱／帳號或密碼錯誤。")
 
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT * FROM users WHERE username = ?",
-            (clean_username,),
+            "SELECT * FROM users WHERE username = ? OR email = ?",
+            (clean_username, clean_username),
         ).fetchone()
-        if not row or not verify_password(payload.password, row["password_hash"]):
-            raise HTTPException(status_code=401, detail="帳號或密碼錯誤。")
+        if not row:
+            raise HTTPException(status_code=401, detail="信箱／帳號或密碼錯誤。")
+        if row["password_hash"] == "google_oauth_only":
+            raise HTTPException(
+                status_code=400,
+                detail="此 Gmail 帳號是使用 Google 一鍵登入建立的，請直接點上方「使用 Google 帳號登入」。",
+            )
+        if not verify_password(payload.password, row["password_hash"]):
+            raise HTTPException(status_code=401, detail="信箱／帳號或密碼錯誤。")
         token = create_session(conn, row["id"])
         user = {
             "id": row["id"],
             "username": row["username"],
             "display_name": row["display_name"],
+            "email": row["email"],
+            "avatar_url": row["avatar_url"],
+            "auth_provider": row["auth_provider"] or "local",
             "expiry_warn_days": row["expiry_warn_days"],
             "expiry_urgent_days": row["expiry_urgent_days"],
         }
-    set_session_cookie(response, token)
+    set_session_cookie(response, token, remember_me=payload.remember_me)
+    return {"authenticated": True, "user": user}
+
+
+@app.post("/api/auth/google")
+async def auth_google(payload: GoogleLoginRequest, response: Response):
+    cid = get_google_client_id()
+    if not cid:
+        raise HTTPException(status_code=400, detail="伺服器尚未設定 Google 登入（GOOGLE_CLIENT_ID）。")
+
+    try:
+        info = await verify_google_id_token(payload.credential, cid)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    with get_connection() as conn:
+        user, token = login_or_register_google_user(
+            conn=conn,
+            google_sub=info["sub"],
+            email=info["email"],
+            display_name=info["name"],
+            avatar_url=info.get("picture"),
+        )
+    set_session_cookie(response, token, remember_me=payload.remember_me)
     return {"authenticated": True, "user": user}
 
 

@@ -9,7 +9,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <title>智庫管家｜家裡的冰箱與日用品小幫手</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261208" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261209" />
 </head>
 <body>
   <!-- Auth Screen -->
@@ -28,28 +28,37 @@
         </div>
       </div>
 
+      <div id="googleAuthBlock" hidden>
+        <div id="googleSignInBtnWrap" class="google-btn-wrap"></div>
+        <div class="auth-divider"><span>或使用 Gmail 信箱密碼</span></div>
+      </div>
+
       <div class="auth-tabs">
-        <button type="button" class="auth-tab active" id="authTabLogin">登入</button>
-        <button type="button" class="auth-tab" id="authTabRegister">免費建立帳號</button>
+        <button type="button" class="auth-tab active" id="authTabLogin">Gmail / 帳號登入</button>
+        <button type="button" class="auth-tab" id="authTabRegister">建立帳號</button>
       </div>
 
       <form id="loginForm" class="form-grid">
         <div class="form-group">
-          <label for="loginUsername">帳號</label>
-          <input id="loginUsername" required autocomplete="username" placeholder="輸入你的帳號（例如：ming）" />
+          <label for="loginUsername">Gmail 信箱（或舊帳號）</label>
+          <input id="loginUsername" required maxlength="120" autocomplete="email" placeholder="例如：example@gmail.com" />
         </div>
         <div class="form-group">
           <label for="loginPassword">密碼</label>
           <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="輸入密碼" />
         </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="loginRememberMe" checked />
+          <span>記住我的登入狀態（下次打開免重登）</span>
+        </label>
         <div id="loginErrorBox" class="inline-alert inline-alert-error" hidden></div>
         <button type="submit" class="btn btn-primary btn-full">登入</button>
       </form>
 
       <form id="registerForm" class="form-grid" hidden>
         <div class="form-group">
-          <label for="regUsername">取一個帳號 *</label>
-          <input id="regUsername" required minlength="2" maxlength="32" autocomplete="username" placeholder="2 個字以上，不要有空白" />
+          <label for="regUsername">你的 Gmail 信箱（或帳號）*</label>
+          <input id="regUsername" required minlength="2" maxlength="120" autocomplete="email" placeholder="例如：example@gmail.com" />
         </div>
         <div class="form-group">
           <label for="regDisplayName">怎麼稱呼你（選填）</label>
@@ -59,11 +68,15 @@
           <label for="regPassword">設定密碼 *（至少 6 個字）</label>
           <input id="regPassword" type="password" required minlength="6" autocomplete="new-password" placeholder="至少 6 個字元" />
         </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="regRememberMe" checked />
+          <span>記住我的登入狀態（下次打開免重登）</span>
+        </label>
         <div id="registerErrorBox" class="inline-alert inline-alert-error" hidden></div>
         <button type="submit" class="btn btn-primary btn-full">建立我的空間並開始</button>
       </form>
 
-      <p class="auth-note">每個帳號的冰箱清單與購買紀錄都是分開保存的，免填任何設定就能直接使用。</p>
+      <p class="auth-note" id="authPersistHint">每個帳號的冰箱清單與購買紀錄都是分開保存的，免填任何設定就能直接使用。</p>
     </div>
   </section>
 
@@ -169,28 +182,40 @@
             </div>
           </div>
 
-          <!-- KPI Cards -->
+          <!-- KPI Cards (Clickable Detail Views) -->
           <div class="kpi-grid">
-            <div class="kpi-card">
-              <div class="kpi-label">家裡還有</div>
+            <button type="button" class="kpi-card kpi-clickable" id="kpiCardActive" data-kpi="active">
+              <div class="kpi-head">
+                <span class="kpi-label">家裡還有</span>
+                <span class="kpi-more">點看細項 ›</span>
+              </div>
               <div class="kpi-value" id="kpiActiveCount">0</div>
               <div class="kpi-foot" id="kpiHistorySub">已記過 0 筆購買紀錄</div>
-            </div>
-            <div class="kpi-card kpi-warn">
-              <div class="kpi-label">快過期／已過期</div>
+            </button>
+            <button type="button" class="kpi-card kpi-warn kpi-clickable" id="kpiCardExpiring" data-kpi="expiring">
+              <div class="kpi-head">
+                <span class="kpi-label">快過期／已過期</span>
+                <span class="kpi-more">點看細項 ›</span>
+              </div>
               <div class="kpi-value" id="kpiExpiringCount">0</div>
               <div class="kpi-foot" id="kpiExpiryBreakdown">過期 0 · 緊急 0 · 快到了 0</div>
-            </div>
-            <div class="kpi-card kpi-buy">
-              <div class="kpi-label">該買了／快用完</div>
+            </button>
+            <button type="button" class="kpi-card kpi-buy kpi-clickable" id="kpiCardBuy" data-kpi="buy">
+              <div class="kpi-head">
+                <span class="kpi-label">該買了／快用完</span>
+                <span class="kpi-more">點看細項 ›</span>
+              </div>
               <div class="kpi-value" id="kpiBuyCount">0</div>
               <div class="kpi-foot" id="kpiBuyBreakdown">建議購買 0 · 建議少量購買 0</div>
-            </div>
-            <div class="kpi-card kpi-confirm">
-              <div class="kpi-label">待幫忙確認</div>
+            </button>
+            <button type="button" class="kpi-card kpi-confirm kpi-clickable" id="kpiCardConfirm" data-kpi="confirm">
+              <div class="kpi-head">
+                <span class="kpi-label">待幫忙確認</span>
+                <span class="kpi-more">點看細項 ›</span>
+              </div>
               <div class="kpi-value" id="kpiConfirmCount">0</div>
               <div class="kpi-foot">還不確定用完沒的品項</div>
-            </div>
+            </button>
           </div>
 
           <!-- Split Priority Panels -->
@@ -547,6 +572,7 @@
             </div>
             <div class="chip-bar" id="invExpiryChips" style="margin-bottom: 0;">
               <button class="chip active" data-exp="all">全部</button>
+              <button class="chip chip-danger" data-exp="expiring">快過期／已過期</button>
               <button class="chip chip-danger" data-exp="expired">已過期</button>
               <button class="chip chip-orange" data-exp="urgent">緊急快到期</button>
               <button class="chip chip-amber" data-exp="warning">這幾天到期</button>
@@ -656,6 +682,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/static/app.js?v=20261208"></script>
+  <script src="/static/app.js?v=20261209"></script>
 </body>
 </html>

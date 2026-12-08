@@ -26,6 +26,7 @@ STORAGE_LOCATIONS: list[str] = [
     "廚房",
     "浴室",
     "客廳",
+    "臥室",
     "藥箱",
 ]
 
@@ -138,20 +139,30 @@ class PurchaseRecordOut(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    username: str = Field(..., min_length=2, max_length=32)
+    username: str = Field(..., min_length=2, max_length=120)
     password: str = Field(..., min_length=6, max_length=128)
     display_name: Optional[str] = Field(default=None, max_length=40)
+    remember_me: bool = True
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=32)
+    username: str = Field(..., min_length=1, max_length=120)
     password: str = Field(..., min_length=1, max_length=128)
+    remember_me: bool = True
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(..., min_length=10)
+    remember_me: bool = True
 
 
 class UserOut(BaseModel):
     id: int
     username: str
     display_name: str
+    email: Optional[str] = None
+    avatar_url: Optional[str] = None
+    auth_provider: str = "local"
     expiry_warn_days: int
     expiry_urgent_days: int
 

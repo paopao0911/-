@@ -321,3 +321,110 @@ def test_api_end_to_end_and_demo_data(test_db, monkeypatch):
         assert client_a.get("/api/history").json()["history"] == []
         assert client_a.get("/api/items").json()["total"] > 0
         assert len(client_b.get("/api/history").json()["history"]) == 2
+
+
+def test_bedroom_location_gmail_and_google_oauth(test_db, monkeypatch):
+    from backend.main import app
+
+    monkeypatch.setenv("AI_BACKEND", "builtin")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-google-client-id.apps.googleusercontent.com")
+
+    async def fake_verify(credential: str, expected_client_id: str):
+        assert expected_client_id == "test-google-client-id.apps.googleusercontent.com"
+        if credential == "bad-token-value":
+            raise ValueError("Google 登入憑證無效或已過期，請重新登入。")
+        return {
+            "sub": "google-sub-12345",
+            "email": "my.family@gmail.com",
+            "name": "幸福一家人",
+            "picture": "https://example.com/avatar.png",
+        }
+
+    monkeypatch.setattr("backend.main.verify_google_id_token", fake_verify)
+
+    with TestClient(app) as client:
+        # Meta includes "臥室"
+        meta = client.get("/api/meta").json()
+        assert "臥室" in meta["storage_locations"]
+
+        # Auth config reflects GOOGLE_CLIENT_ID
+        cfg = client.get("/api/auth/config").json()
+        assert cfg["google_login_enabled"] is True
+        assert cfg["google_client_id"] == "test-google-client-id.apps.googleusercontent.com"
+        assert cfg["persistent_db"] is False
+
+        # Gmail email registration + remember_me=True sets persistent Max-Age cookie
+        reg_gmail = client.post(
+            "/api/auth/register",
+            json={
+                "username": "Home.User@gmail.com",
+                "password": "password123",
+                "display_name": "小美家",
+                "remember_me": True,
+            },
+        )
+        assert reg_gmail.status_code == 201
+        assert reg_gmail.json()["user"]["email"] == "home.user@gmail.com"
+        assert "Max-Age=" in reg_gmail.headers.get("set-cookie", "")
+
+        # Create item in "臥室"
+        bedroom_item = client.post(
+            "/api/items",
+            json={
+                "name": "護手霜",
+                "category": "個人保養與衛浴",
+                "storage_location": "臥室",
+                "quantity": 1,
+                "unit": "條",
+            },
+        )
+        assert bedroom_item.status_code == 201
+        assert bedroom_item.json()["storage_location"] == "臥室"
+
+        # remember_me=False omits Max-Age (session cookie)
+        client.post("/api/auth/logout")
+        login_no_mem = client.post(
+            "/api/auth/login",
+            json={
+                "username": "home.user@gmail.com",
+                "password": "password123",
+                "remember_me": False,
+            },
+        )
+        assert login_no_mem.status_code == 200
+        assert "Max-Age=" not in login_no_mem.headers.get("set-cookie", "")
+
+    # Google Sign-In flow: creates account once, remembers user on repeat login
+    with TestClient(app) as g_client:
+        bad = g_client.post("/api/auth/google", json={"credential": "bad-token-value"})
+        assert bad.status_code == 401
+
+        g1 = g_client.post("/api/auth/google", json={"credential": "valid-google-jwt-1", "remember_me": True})
+        assert g1.status_code == 200
+        uid1 = g1.json()["user"]["id"]
+        assert g1.json()["user"]["email"] == "my.family@gmail.com"
+        assert g1.json()["user"]["auth_provider"] == "google"
+        assert "Max-Age=" in g1.headers.get("set-cookie", "")
+
+        # Google user saves an item
+        g_client.post(
+            "/api/items",
+            json={"name": "床頭面紙", "storage_location": "臥室", "quantity": 2, "unit": "包"},
+        )
+
+        # Password login against google-only account gives helpful error
+        g_client.post("/api/auth/logout")
+        pw_try = g_client.post(
+            "/api/auth/login",
+            json={"username": "my.family@gmail.com", "password": "anypassword"},
+        )
+        assert pw_try.status_code == 400
+
+        # Logging in again via Google restores the exact same user & existing data
+        g2 = g_client.post("/api/auth/google", json={"credential": "valid-google-jwt-2", "remember_me": True})
+        assert g2.status_code == 200
+        assert g2.json()["user"]["id"] == uid1
+        items = g_client.get("/api/items").json()["items"]
+        assert len(items) == 1
+        assert items[0]["name"] == "床頭面紙"
+        assert items[0]["storage_location"] == "臥室"

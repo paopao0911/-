@@ -2,6 +2,11 @@
 
 const state = {
   user: null,
+  authConfig: {
+    google_client_id: null,
+    google_login_enabled: false,
+    persistent_db: false,
+  },
   appBound: false,
   currentView: "dashboard",
   addSubtab: "scan",
@@ -201,8 +206,9 @@ function showAuthScreen() {
 function renderUserBadge() {
   const u = state.user;
   if (!u) return;
+  const subLabel = u.email || (u.username && u.username.includes("@") ? u.username : `@${u.username}`);
   document.getElementById("sidebarUserDisplay").textContent = u.display_name || u.username;
-  document.getElementById("sidebarUsernameSub").textContent = `@${u.username}`;
+  document.getElementById("sidebarUsernameSub").textContent = subLabel;
   document.getElementById("topbarUserBadge").textContent = u.display_name || u.username;
 }
 
@@ -219,6 +225,7 @@ async function enterAuthenticatedApp(user) {
     document.getElementById("mPurchaseDate").value = todayIso();
 
     bindNavigation();
+    bindDashboardKpis();
     bindDashboardChat();
     bindSettingsModal();
     bindNotificationDrawer();
@@ -229,6 +236,16 @@ async function enterAuthenticatedApp(user) {
   }
 
   await Promise.all([loadSettings(), loadDashboard()]);
+}
+
+function saveRememberedAccount(user, rememberMe) {
+  try {
+    if (rememberMe && user) {
+      localStorage.setItem("smart_inv_last_email", user.email || user.username || "");
+    } else if (!rememberMe) {
+      localStorage.removeItem("smart_inv_last_email");
+    }
+  } catch (_) {}
 }
 
 function bindAuthEvents() {
@@ -255,6 +272,7 @@ function bindAuthEvents() {
     e.preventDefault();
     const errBox = document.getElementById("loginErrorBox");
     errBox.hidden = true;
+    const rememberMe = document.getElementById("loginRememberMe")?.checked ?? true;
     try {
       const res = await api("/api/auth/login", {
         method: "POST",
@@ -262,8 +280,10 @@ function bindAuthEvents() {
         body: JSON.stringify({
           username: document.getElementById("loginUsername").value.trim(),
           password: document.getElementById("loginPassword").value,
+          remember_me: rememberMe,
         }),
       });
+      saveRememberedAccount(res.user, rememberMe);
       await enterAuthenticatedApp(res.user);
       showToast(`歡迎回來，${res.user.display_name}！`, "success");
     } catch (err) {
@@ -276,6 +296,7 @@ function bindAuthEvents() {
     e.preventDefault();
     const errBox = document.getElementById("registerErrorBox");
     errBox.hidden = true;
+    const rememberMe = document.getElementById("regRememberMe")?.checked ?? true;
     try {
       const res = await api("/api/auth/register", {
         method: "POST",
@@ -284,8 +305,10 @@ function bindAuthEvents() {
           username: document.getElementById("regUsername").value.trim(),
           display_name: document.getElementById("regDisplayName").value.trim() || null,
           password: document.getElementById("regPassword").value,
+          remember_me: rememberMe,
         }),
       });
+      saveRememberedAccount(res.user, rememberMe);
       await enterAuthenticatedApp(res.user);
       showToast("建立成功，歡迎開始整理你的居家清單！", "success");
     } catch (err) {
@@ -293,6 +316,69 @@ function bindAuthEvents() {
       errBox.textContent = err.message;
     }
   });
+}
+
+async function handleGoogleCredentialResponse(googleRes) {
+  const errBox = document.getElementById("loginErrorBox");
+  if (errBox) errBox.hidden = true;
+  const rememberMe = document.getElementById("loginRememberMe")?.checked ?? true;
+  try {
+    const res = await api("/api/auth/google", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: googleRes.credential,
+        remember_me: rememberMe,
+      }),
+    });
+    saveRememberedAccount(res.user, rememberMe);
+    await enterAuthenticatedApp(res.user);
+    showToast(`已透過 Gmail 登入，歡迎 ${res.user.display_name}！`, "success");
+  } catch (err) {
+    if (errBox) {
+      errBox.hidden = false;
+      errBox.textContent = err.message;
+    }
+    showToast(err.message, "error");
+  }
+}
+
+function setupGoogleSignIn(clientId) {
+  if (!clientId) return;
+  const block = document.getElementById("googleAuthBlock");
+  const wrap = document.getElementById("googleSignInBtnWrap");
+  if (!block || !wrap) return;
+  block.hidden = false;
+
+  const renderBtn = () => {
+    if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: handleGoogleCredentialResponse,
+    });
+    wrap.innerHTML = "";
+    const btnWidth = Math.min(360, Math.max(260, wrap.clientWidth || 340));
+    window.google.accounts.id.renderButton(wrap, {
+      theme: "outline",
+      size: "large",
+      text: "signin_with",
+      shape: "pill",
+      locale: "zh-TW",
+      width: btnWidth,
+    });
+  };
+
+  if (window.google && window.google.accounts && window.google.accounts.id) {
+    renderBtn();
+    return;
+  }
+
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.defer = true;
+  script.onload = renderBtn;
+  document.head.appendChild(script);
 }
 
 async function handleLogout() {
@@ -305,6 +391,21 @@ async function handleLogout() {
 
 async function initApp() {
   bindAuthEvents();
+  try {
+    const lastEmail = localStorage.getItem("smart_inv_last_email");
+    if (lastEmail) {
+      document.getElementById("loginUsername").value = lastEmail;
+    }
+  } catch (_) {}
+
+  try {
+    const cfg = await api("/api/auth/config");
+    state.authConfig = cfg;
+    if (cfg.google_login_enabled && cfg.google_client_id) {
+      setupGoogleSignIn(cfg.google_client_id);
+    }
+  } catch (_) {}
+
   try {
     const me = await api("/api/auth/me");
     if (me.authenticated && me.user) {
@@ -428,6 +529,149 @@ function bindSettingsModal() {
 }
 
 /* ---------------- Dashboard & Chat ---------------- */
+
+function navigateToInventoryFiltered(expiryFilter = "all") {
+  state.inventoryFilters.status = "active";
+  state.inventoryFilters.expiry_filter = expiryFilter;
+  const statusEl = document.getElementById("invStatusFilter");
+  if (statusEl) statusEl.value = "active";
+  document.querySelectorAll("#invExpiryChips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.exp === expiryFilter);
+  });
+  switchView("inventory");
+}
+
+function navigateToHabitsFiltered(recFilter = "all") {
+  state.habitFilter = recFilter;
+  document.querySelectorAll("#habitFilterTabs .habit-tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.rec === recFilter);
+  });
+  switchView("habits");
+}
+
+function bindDashboardKpis() {
+  document.querySelectorAll(".kpi-clickable").forEach((card) => {
+    card.addEventListener("click", () => openKpiDetailModal(card.dataset.kpi));
+  });
+}
+
+async function openKpiDetailModal(kpiType) {
+  const titleMap = {
+    active: "📦 家裡還有哪些東西",
+    expiring: "⏰ 快過期／已過期細項",
+    buy: "🛒 該買了／快用完細項",
+    confirm: "❓ 待幫忙確認的品項",
+  };
+  openActionModal(titleMap[kpiType] || "細項清單", `<div class="empty-state">讀取細項中...</div>`, "");
+
+  try {
+    if (kpiType === "active" || kpiType === "expiring") {
+      const qs = kpiType === "expiring" ? "status=active&expiry_filter=expiring" : "status=active";
+      const data = await api(`/api/items?${qs}`);
+      const items = data.items || [];
+      const bodyHtml = items.length
+        ? `<div class="kpi-detail-list">${items
+            .map(
+              (it) => `
+            <div class="alert-row">
+              <div>
+                <div class="alert-row-title">${CATEGORY_ICONS[it.category] || "📦"} ${escapeHtml(it.name)} <span class="pill">${escapeHtml(it.storage_location)}</span></div>
+                <div class="alert-row-sub">剩 ${it.quantity} ${escapeHtml(it.unit)} · ${escapeHtml(it.category)} · 到期 ${escapeHtml(it.expiry_date || "未設定")}</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                <span class="pill ${expiryPillClass(it.expiry_status)}">${escapeHtml(it.expiry_label)}</span>
+                <button class="btn btn-soft btn-sm" onclick="consumeFromKpiModal(${it.id}, '${kpiType}')">✓ 用完了</button>
+              </div>
+            </div>`
+            )
+            .join("")}</div>`
+        : `<div class="empty-state">${kpiType === "expiring" ? "太棒了！目前沒有快過期或已過期的物品。" : "家裡目前還沒有東西，去「記一筆／匯入」新增吧！"}</div>`;
+
+      const footerHtml =
+        kpiType === "expiring"
+          ? `<button class="btn btn-primary" onclick="closeActionModal(); navigateToInventoryFiltered('expiring');">在「家裡有什麼」篩選查看 →</button>`
+          : `<button class="btn btn-outline" onclick="closeActionModal(); switchView('add:import');">看購買紀錄</button>
+             <button class="btn btn-primary" onclick="closeActionModal(); navigateToInventoryFiltered('all');">前往「家裡有什麼」→</button>`;
+
+      openActionModal(`${titleMap[kpiType]}（共 ${items.length} 項）`, bodyHtml, footerHtml);
+      return;
+    }
+
+    if (kpiType === "buy") {
+      const data = await api("/api/habits?recommendation=all");
+      const all = data.habits || [];
+      const buyNow = all.filter((h) => h.recommendation === "recommend_buy");
+      const buySmall = all.filter((h) => h.recommendation === "recommend_small_buy");
+      const total = buyNow.length + buySmall.length;
+
+      const renderHabitDetailRow = (h) => `
+        <div class="alert-row">
+          <div>
+            <div class="alert-row-title">${CATEGORY_ICONS[h.category] || "📦"} ${escapeHtml(h.item_name)}</div>
+            <div class="alert-row-sub">家裡剩 ${h.current_stock} ${escapeHtml(h.unit)} · ${h.blended_cycle_days ? `約 ${h.blended_cycle_days} 天買一次` : "週期估算中"} · ${escapeHtml(h.reason)}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+            <span class="pill ${habitPillClass(h.recommendation)}">${escapeHtml(h.recommendation_label)}</span>
+            <button class="btn btn-outline btn-sm" onclick="openHabitRestockModal('${escapeHtml(h.item_name)}', '${escapeHtml(h.category)}', '${escapeHtml(h.unit)}', ${h.avg_purchase_qty})">+ 已買了</button>
+          </div>
+        </div>`;
+
+      let bodyHtml = "";
+      if (!total) {
+        bodyHtml = `<div class="empty-state">目前沒有急著要買的品項！</div>`;
+      } else {
+        const parts = [];
+        if (buyNow.length) {
+          parts.push(`<div class="kpi-detail-section-title">🛒 建議購買（${buyNow.length}）</div>`);
+          parts.push(buyNow.map(renderHabitDetailRow).join(""));
+        }
+        if (buySmall.length) {
+          parts.push(`<div class="kpi-detail-section-title">🧺 建議少量購買（${buySmall.length}）</div>`);
+          parts.push(buySmall.map(renderHabitDetailRow).join(""));
+        }
+        bodyHtml = `<div class="kpi-detail-list">${parts.join("")}</div>`;
+      }
+
+      const footerHtml = `<button class="btn btn-primary" onclick="closeActionModal(); navigateToHabitsFiltered('${buyNow.length ? "recommend_buy" : "recommend_small_buy"}');">前往「該買什麼」→</button>`;
+      openActionModal(`${titleMap.buy}（共 ${total} 項）`, bodyHtml, footerHtml);
+      return;
+    }
+
+    if (kpiType === "confirm") {
+      const data = await api("/api/habits?recommendation=needs_confirmation");
+      const items = data.habits || [];
+      const bodyHtml = items.length
+        ? `<div class="kpi-detail-list">${items
+            .map(
+              (h) => `
+            <div class="alert-row">
+              <div>
+                <div class="alert-row-title">${CATEGORY_ICONS[h.category] || "📦"} ${escapeHtml(h.item_name)}</div>
+                <div class="alert-row-sub">系統顯示剩 ${h.current_stock} ${escapeHtml(h.unit)} · ${escapeHtml(h.reason)}</div>
+              </div>
+              <button class="btn btn-soft btn-sm" onclick="openHabitConfirmModal('${escapeHtml(h.normalized_name)}', '${escapeHtml(h.item_name)}', ${h.current_stock}, '${escapeHtml(h.unit)}', ${h.blended_cycle_days || 14})">幫忙確認剩多少</button>
+            </div>`
+            )
+            .join("")}</div>`
+        : `<div class="empty-state">太棒了！目前沒有需要確認的品項。</div>`;
+
+      const footerHtml = `<button class="btn btn-primary" onclick="closeActionModal(); navigateToHabitsFiltered('needs_confirmation');">前往「請使用者確認」清單 →</button>`;
+      openActionModal(`${titleMap.confirm}（共 ${items.length} 項）`, bodyHtml, footerHtml);
+    }
+  } catch (err) {
+    openActionModal(titleMap[kpiType] || "細項清單", `<div class="inline-alert inline-alert-error">${escapeHtml(err.message)}</div>`, "");
+  }
+}
+
+window.consumeFromKpiModal = async (id, kpiType) => {
+  await api(`/api/items/${id}/consume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  showToast("已記下用完了！", "success");
+  await Promise.all([loadDashboard(), openKpiDetailModal(kpiType)]);
+};
 
 async function loadDashboard() {
   const data = await api("/api/dashboard");
@@ -1660,5 +1904,11 @@ function closeActionModal() {
 }
 
 document.getElementById("closeActionModalBtn").addEventListener("click", closeActionModal);
+document.getElementById("actionModal").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeActionModal();
+});
+document.getElementById("settingsModal").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) document.getElementById("settingsModal").hidden = true;
+});
 
 document.addEventListener("DOMContentLoaded", initApp);
