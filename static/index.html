@@ -9,7 +9,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <title>智庫管家｜家裡的冰箱與日用品小幫手</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261209" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261213" />
 </head>
 <body>
   <!-- Auth Screen -->
@@ -252,6 +252,7 @@
                   <h3>📦 家裡東西分佈</h3>
                   <p class="panel-sub">看看冰箱跟家裡哪一類東西最多</p>
                 </div>
+                <button type="button" class="btn btn-soft btn-sm" id="openMonthlyReportBtn">📊 看本月消費傾向</button>
               </div>
               <div id="categoryChartContainer" class="chart-container"></div>
             </div>
@@ -629,11 +630,11 @@
     <div class="drawer-body" id="notifDrawerBody"></div>
   </aside>
 
-  <!-- Expiry & Notification Settings Modal -->
+  <!-- Expiry & Gmail Notification Settings Modal -->
   <div class="modal-backdrop" id="settingsModal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
       <div class="modal-header">
-        <h3 id="settingsModalTitle">提醒天數設定</h3>
+        <h3 id="settingsModalTitle">提醒與 Gmail 通知設定</h3>
         <button class="icon-btn" id="closeSettingsBtn" aria-label="關閉">✕</button>
       </div>
       <div class="modal-body">
@@ -659,10 +660,53 @@
             <input id="setWarnDays" type="number" min="1" max="60" value="7" />
           </div>
         </div>
+
+        <hr class="divider" />
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <div>
+              <strong>📧 Gmail 定時提醒（可隨時開關）</strong>
+              <div class="panel-sub">時間到時寄信提醒快過期和該買的東西</div>
+            </div>
+            <span class="pill" id="emailServiceBadge">檢查中...</span>
+          </div>
+
+          <label class="switch-row">
+            <span>開啟 Gmail 到期與採買提醒</span>
+            <input type="checkbox" id="setEmailEnabled" class="switch-input" />
+          </label>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="setReminderEmail">收信的 Gmail 信箱</label>
+              <input id="setReminderEmail" type="email" placeholder="example@gmail.com" />
+            </div>
+            <div class="form-group">
+              <label for="setReminderTime">每天提醒時間（台灣時間）</label>
+              <input id="setReminderTime" type="time" value="09:00" />
+            </div>
+          </div>
+
+          <label class="switch-row">
+            <span>每月寄送「消費傾向分析月報」</span>
+            <input type="checkbox" id="setMonthlyReportEnabled" class="switch-input" />
+          </label>
+
+          <div class="form-row-2" style="align-items:end;">
+            <div class="form-group">
+              <label for="setMonthlyReportDay">每月幾號寄出月報</label>
+              <select id="setMonthlyReportDay"></select>
+            </div>
+            <div class="form-group" style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" id="sendTestDailyEmailBtn">📨 預覽／試寄提醒信</button>
+              <button type="button" class="btn btn-soft btn-sm" id="openMonthlyReportFromSettingsBtn">📊 看本月消費傾向</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" id="enableNotifPermBtn">開啟手機／電腦通知</button>
-        <button class="btn btn-primary" id="saveSettingsBtn">儲存</button>
+        <button class="btn btn-primary" id="saveSettingsBtn">儲存設定</button>
       </div>
     </div>
   </div>
@@ -682,6 +726,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/static/app.js?v=20261209"></script>
+  <script src="/static/app.js?v=20261213"></script>
 </body>
 </html>

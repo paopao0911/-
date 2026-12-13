@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
+import os
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Optional
@@ -33,6 +35,7 @@ from backend.auth import (
 from backend.database import (
     PROJECT_ROOT,
     get_connection,
+    get_user_reminder_prefs,
     get_user_thresholds,
     init_db,
     is_postgres,
@@ -57,18 +60,46 @@ from backend.models import (
     STORAGE_LOCATIONS,
     SettingsUpdate,
     SnoozeAlertRequest,
+    TestEmailRequest,
 )
-from backend.services import ai_service, demo_data, expiry_service, habit_engine, import_service
+from backend.services import (
+    ai_service,
+    demo_data,
+    email_service,
+    expiry_service,
+    habit_engine,
+    import_service,
+    reminder_scheduler,
+    report_service,
+)
 
 STATIC_DIR = PROJECT_ROOT / "static"
 UPLOADS_DIR = PROJECT_ROOT / "uploads"
+
+
+async def _reminder_loop() -> None:
+    while True:
+        try:
+            await reminder_scheduler.process_due_reminders()
+        except Exception:
+            pass
+        await asyncio.sleep(300)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     init_db()
-    yield
+    scheduler_task = None
+    if os.environ.get("DISABLE_SCHEDULER", "").strip().lower() != "true":
+        scheduler_task = asyncio.create_task(_reminder_loop())
+    try:
+        yield
+    finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler_task
 
 
 app = FastAPI(title="SmartInventoryAI", version="2.0.0", lifespan=lifespan)
@@ -79,11 +110,23 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 
 
-def _format_settings_out(warn_days: int, urgent_days: int, ai_engine: dict[str, Any]) -> dict[str, Any]:
+def _format_settings_out(
+    warn_days: int,
+    urgent_days: int,
+    ai_engine: dict[str, Any],
+    prefs: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    p = prefs or {}
     return {
         "expiry_warn_days": warn_days,
         "expiry_urgent_days": urgent_days,
+        "email_reminders_enabled": bool(p.get("email_reminders_enabled", False)),
+        "reminder_email": p.get("reminder_email", ""),
+        "reminder_time": p.get("reminder_time", "09:00"),
+        "monthly_report_enabled": bool(p.get("monthly_report_enabled", False)),
+        "monthly_report_day": int(p.get("monthly_report_day", 1)),
         "ai_engine": ai_engine,
+        "email_service": email_service.get_email_sender_status(),
     }
 
 
@@ -95,7 +138,7 @@ async def add_static_no_cache(request: Request, call_next):
     return response
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def serve_index():
     return FileResponse(str(STATIC_DIR / "index.html"))
 
@@ -929,14 +972,19 @@ async def ai_chat(payload: AIChatRequest, user: dict = Depends(get_current_user)
     )
 
 
-# ---------------- Settings (Per-User Expiry Thresholds) ---------------- #
+# ---------------- Settings, Gmail Reminders & Monthly Reports ---------------- #
 
 @app.get("/api/settings")
 async def get_settings(user: dict = Depends(get_current_user)):
     ai_engine = await ai_service.get_engine_status()
     with get_connection() as conn:
-        warn_days, urgent_days = get_user_thresholds(conn, user["id"])
-        return _format_settings_out(warn_days, urgent_days, ai_engine)
+        prefs = get_user_reminder_prefs(conn, user["id"])
+        return _format_settings_out(
+            prefs["expiry_warn_days"],
+            prefs["expiry_urgent_days"],
+            ai_engine,
+            prefs=prefs,
+        )
 
 
 @app.put("/api/settings")
@@ -944,6 +992,13 @@ async def update_settings(payload: SettingsUpdate, user: dict = Depends(get_curr
     uid = user["id"]
     updates = payload.model_dump(exclude_unset=True)
     ai_engine = await ai_service.get_engine_status()
+
+    if "reminder_email" in updates and updates["reminder_email"] is not None:
+        cleaned_email = updates["reminder_email"].strip().lower()
+        if cleaned_email and ("@" not in cleaned_email or "." not in cleaned_email.split("@")[-1]):
+            raise HTTPException(status_code=400, detail="請填入正確的 Gmail 信箱格式。")
+        updates["reminder_email"] = cleaned_email
+
     with get_connection() as conn:
         if "expiry_warn_days" in updates and updates["expiry_warn_days"] is not None:
             conn.execute(
@@ -955,8 +1010,121 @@ async def update_settings(payload: SettingsUpdate, user: dict = Depends(get_curr
                 "UPDATE users SET expiry_urgent_days = ? WHERE id = ?",
                 (int(updates["expiry_urgent_days"]), uid),
             )
-        warn_days, urgent_days = get_user_thresholds(conn, uid)
-        return _format_settings_out(warn_days, urgent_days, ai_engine)
+        if "email_reminders_enabled" in updates and updates["email_reminders_enabled"] is not None:
+            conn.execute(
+                "UPDATE users SET email_reminders_enabled = ? WHERE id = ?",
+                (1 if updates["email_reminders_enabled"] else 0, uid),
+            )
+        if "reminder_email" in updates and updates["reminder_email"] is not None:
+            conn.execute(
+                "UPDATE users SET reminder_email = ? WHERE id = ?",
+                (updates["reminder_email"], uid),
+            )
+        if "reminder_time" in updates and updates["reminder_time"] is not None:
+            conn.execute(
+                "UPDATE users SET reminder_time = ? WHERE id = ?",
+                (updates["reminder_time"], uid),
+            )
+        if "monthly_report_enabled" in updates and updates["monthly_report_enabled"] is not None:
+            conn.execute(
+                "UPDATE users SET monthly_report_enabled = ? WHERE id = ?",
+                (1 if updates["monthly_report_enabled"] else 0, uid),
+            )
+        if "monthly_report_day" in updates and updates["monthly_report_day"] is not None:
+            conn.execute(
+                "UPDATE users SET monthly_report_day = ? WHERE id = ?",
+                (int(updates["monthly_report_day"]), uid),
+            )
+        prefs = get_user_reminder_prefs(conn, uid)
+        return _format_settings_out(
+            prefs["expiry_warn_days"],
+            prefs["expiry_urgent_days"],
+            ai_engine,
+            prefs=prefs,
+        )
+
+
+@app.get("/api/reports/monthly")
+async def get_monthly_report(user: dict = Depends(get_current_user)):
+    uid = user["id"]
+    with get_connection() as conn:
+        report = report_service.build_monthly_consumer_report(conn, user_id=uid)
+    report = await report_service.enrich_report_with_ai_summary(report)
+    return report
+
+
+@app.post("/api/reminders/send-test")
+async def send_test_reminder_email(
+    payload: TestEmailRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    uid = user["id"]
+    with get_connection() as conn:
+        prefs = get_user_reminder_prefs(conn, uid)
+        target_email = (prefs.get("reminder_email") or user.get("email") or "").strip()
+        if "@" not in target_email:
+            raise HTTPException(status_code=400, detail="請先在提醒設定填入要收信的 Gmail 信箱。")
+
+        app_url = os.environ.get("APP_BASE_URL", "").strip() or str(request.base_url).rstrip("/")
+        display_name = user.get("display_name") or target_email.split("@")[0]
+
+        if payload.kind == "monthly":
+            report = report_service.build_monthly_consumer_report(conn, user_id=uid)
+        else:
+            expiry_data = expiry_service.get_expiry_reminders(conn, user_id=uid)
+            habits = habit_engine.analyze_habits(conn, user_id=uid)
+
+    if payload.kind == "monthly":
+        report = await report_service.enrich_report_with_ai_summary(report)
+        subject, text_body, html_body = report_service.render_monthly_report_email(
+            display_name=display_name,
+            report=report,
+            app_url=app_url,
+        )
+    else:
+        subject, text_body, html_body = report_service.render_daily_reminder_email(
+            display_name=display_name,
+            expiry_alerts=expiry_data["alerts"],
+            habit_alerts=habits,
+            app_url=app_url,
+        )
+
+    sender_status = email_service.get_email_sender_status()
+    if not sender_status["configured"]:
+        return {
+            "sent": False,
+            "reason": "網站尚未連接寄信通道，以下先為您預覽實際寄出的信件內容。",
+            "to": target_email,
+            "subject": subject,
+            "text_body": text_body,
+            "preview_html": html_body,
+        }
+
+    try:
+        delivery = await email_service.send_email(target_email, subject, text_body, html_body)
+    except email_service.EmailDeliveryError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return {
+        "sent": True,
+        "provider": delivery["provider"],
+        "to": target_email,
+        "subject": subject,
+        "text_body": text_body,
+        "preview_html": html_body,
+    }
+
+
+@app.api_route("/api/cron/run-reminders", methods=["GET", "POST"])
+async def trigger_due_reminders(request: Request, secret: Optional[str] = Query(None)):
+    expected = os.environ.get("CRON_SECRET", "").strip()
+    if expected:
+        supplied = (secret or request.headers.get("X-Cron-Secret") or "").strip()
+        if supplied != expected:
+            raise HTTPException(status_code=403, detail="Forbidden")
+    base_url = os.environ.get("APP_BASE_URL", "").strip() or str(request.base_url).rstrip("/")
+    return await reminder_scheduler.process_due_reminders(app_url=base_url)
 
 
 # ---------------- Import / Export / Templates / Demo ---------------- #

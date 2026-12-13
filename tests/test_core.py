@@ -428,3 +428,120 @@ def test_bedroom_location_gmail_and_google_oauth(test_db, monkeypatch):
         assert len(items) == 1
         assert items[0]["name"] == "床頭面紙"
         assert items[0]["storage_location"] == "臥室"
+
+
+def test_gmail_reminders_scheduler_and_monthly_report(test_db, monkeypatch):
+    import asyncio
+    from datetime import datetime
+    from backend.main import app
+    from backend.services.reminder_scheduler import TAIPEI_TZ, process_due_reminders
+
+    monkeypatch.setenv("AI_BACKEND", "builtin")
+    monkeypatch.setenv("DISABLE_SCHEDULER", "true")
+
+    with TestClient(app) as client:
+        # HEAD / should succeed (200)
+        assert client.head("/").status_code == 200
+
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "username": "family.reminder@gmail.com",
+                "password": "password123",
+                "display_name": "林家小廚",
+            },
+        )
+        assert reg.status_code == 201
+        assert client.post("/api/demo/load").status_code == 200
+
+        # Invalid reminder time rejected
+        bad_time = client.put("/api/settings", json={"reminder_time": "25:99"})
+        assert bad_time.status_code == 422
+
+        # Save Gmail reminder + custom time + monthly report preferences
+        put_res = client.put(
+            "/api/settings",
+            json={
+                "expiry_warn_days": 7,
+                "expiry_urgent_days": 3,
+                "email_reminders_enabled": True,
+                "reminder_email": "family.reminder@gmail.com",
+                "reminder_time": "09:00",
+                "monthly_report_enabled": True,
+                "monthly_report_day": 1,
+            },
+        )
+        assert put_res.status_code == 200
+        s = put_res.json()
+        assert s["email_reminders_enabled"] is True
+        assert s["reminder_email"] == "family.reminder@gmail.com"
+        assert s["reminder_time"] == "09:00"
+        assert s["monthly_report_enabled"] is True
+        assert s["monthly_report_day"] == 1
+
+        # GET settings matches
+        get_s = client.get("/api/settings").json()
+        assert get_s["reminder_time"] == "09:00"
+        assert get_s["monthly_report_enabled"] is True
+
+        # Monthly consumer tendency report returns plain-language fields
+        rep_res = client.get("/api/reports/monthly")
+        assert rep_res.status_code == 200
+        rep = rep_res.json()
+        assert rep["persona_title"]
+        assert rep["headline"]
+        assert len(rep["top_categories"]) >= 1
+        assert len(rep["top_repeat_items"]) >= 1
+        assert rep["shopping_rhythm"]
+        assert rep["waste_check"]
+        assert len(rep["tips"]) >= 1
+
+        # Test email preview works even without provider env vars
+        prev_res = client.post("/api/reminders/send-test", json={"kind": "monthly"})
+        assert prev_res.status_code == 200
+        prev_data = prev_res.json()
+        assert prev_data["sent"] is False
+        assert prev_data["to"] == "family.reminder@gmail.com"
+        assert "消費傾向月報" in prev_data["subject"]
+
+        # Test real email delivery + scheduler when email webhook is mocked
+        sent_log: list[dict[str, str]] = []
+
+        async def fake_send(to_email: str, subject: str, text_body: str, html_body: str = ""):
+            sent_log.append({"to": to_email, "subject": subject})
+            return {"sent": True, "provider": "gmail_bridge", "to": to_email}
+
+        monkeypatch.setenv("EMAIL_WEBHOOK_URL", "https://script.google.com/macros/s/demo/exec")
+        monkeypatch.setattr("backend.services.email_service.send_email", fake_send)
+
+        real_test = client.post("/api/reminders/send-test", json={"kind": "daily"})
+        assert real_test.status_code == 200
+        assert real_test.json()["sent"] is True
+        assert len(sent_log) == 1
+
+        sent_log.clear()
+
+        # Before 09:00 -> scheduler should NOT send
+        early_dt = datetime(2026, 12, 1, 8, 30, tzinfo=TAIPEI_TZ)
+        r_early = asyncio.run(process_due_reminders(now_taipei=early_dt, app_url="https://nuk1.onrender.com"))
+        assert r_early["daily_sent"] == 0
+        assert r_early["monthly_sent"] == 0
+
+        # At 09:15 on the 1st -> sends BOTH daily reminder and monthly report once
+        due_dt = datetime(2026, 12, 1, 9, 15, tzinfo=TAIPEI_TZ)
+        r_due = asyncio.run(process_due_reminders(now_taipei=due_dt, app_url="https://nuk1.onrender.com"))
+        assert r_due["daily_sent"] == 1
+        assert r_due["monthly_sent"] == 1
+        assert len(sent_log) == 2
+
+        # Calling again same day does NOT duplicate
+        r_dup = asyncio.run(process_due_reminders(now_taipei=due_dt, app_url="https://nuk1.onrender.com"))
+        assert r_dup["daily_sent"] == 0
+        assert r_dup["monthly_sent"] == 0
+
+        # Turning off email_reminders_enabled stops future daily emails
+        client.put("/api/settings", json={"email_reminders_enabled": False, "monthly_report_enabled": False})
+        next_dt = datetime(2026, 12, 2, 9, 15, tzinfo=TAIPEI_TZ)
+        r_off = asyncio.run(process_due_reminders(now_taipei=next_dt, app_url="https://nuk1.onrender.com"))
+        assert r_off["daily_sent"] == 0
+        assert r_off["monthly_sent"] == 0

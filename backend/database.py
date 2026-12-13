@@ -156,6 +156,13 @@ def _init_postgres(conn: _PGConnection) -> None:
             password_hash TEXT NOT NULL,
             expiry_warn_days INTEGER NOT NULL DEFAULT 7,
             expiry_urgent_days INTEGER NOT NULL DEFAULT 3,
+            reminder_email TEXT,
+            email_reminders_enabled INTEGER NOT NULL DEFAULT 0,
+            reminder_time TEXT NOT NULL DEFAULT '09:00',
+            monthly_report_enabled INTEGER NOT NULL DEFAULT 0,
+            monthly_report_day INTEGER NOT NULL DEFAULT 1,
+            last_daily_email_date TEXT,
+            last_monthly_report_month TEXT,
             created_at TEXT NOT NULL
         )
         """,
@@ -163,6 +170,13 @@ def _init_postgres(conn: _PGConnection) -> None:
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_email TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_reminders_enabled INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time TEXT NOT NULL DEFAULT '09:00'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_report_enabled INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_report_day INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily_email_date TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_monthly_report_month TEXT",
         """
         CREATE TABLE IF NOT EXISTS sessions (
             token TEXT PRIMARY KEY,
@@ -258,6 +272,13 @@ def init_db() -> None:
                 password_hash TEXT NOT NULL,
                 expiry_warn_days INTEGER NOT NULL DEFAULT 7,
                 expiry_urgent_days INTEGER NOT NULL DEFAULT 3,
+                reminder_email TEXT,
+                email_reminders_enabled INTEGER NOT NULL DEFAULT 0,
+                reminder_time TEXT NOT NULL DEFAULT '09:00',
+                monthly_report_enabled INTEGER NOT NULL DEFAULT 0,
+                monthly_report_day INTEGER NOT NULL DEFAULT 1,
+                last_daily_email_date TEXT,
+                last_monthly_report_month TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -320,6 +341,20 @@ def init_db() -> None:
             conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
         if "auth_provider" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'local'")
+        if "reminder_email" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN reminder_email TEXT")
+        if "email_reminders_enabled" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN email_reminders_enabled INTEGER NOT NULL DEFAULT 0")
+        if "reminder_time" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN reminder_time TEXT NOT NULL DEFAULT '09:00'")
+        if "monthly_report_enabled" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN monthly_report_enabled INTEGER NOT NULL DEFAULT 0")
+        if "monthly_report_day" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN monthly_report_day INTEGER NOT NULL DEFAULT 1")
+        if "last_daily_email_date" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_daily_email_date TEXT")
+        if "last_monthly_report_month" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_monthly_report_month TEXT")
 
         if "user_id" not in _column_names(conn, "items"):
             conn.execute("ALTER TABLE items ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
@@ -404,3 +439,43 @@ def get_user_thresholds(conn: Any, user_id: int) -> tuple[int, int]:
         return int(row["expiry_warn_days"]), int(row["expiry_urgent_days"])
     settings = get_settings_dict(conn)
     return int(settings.get("expiry_warn_days", 7)), int(settings.get("expiry_urgent_days", 3))
+
+
+def get_user_reminder_prefs(conn: Any, user_id: int) -> dict[str, Any]:
+    """Return threshold and Gmail reminder / monthly report preferences for one user."""
+    row = conn.execute(
+        """
+        SELECT email, username, expiry_warn_days, expiry_urgent_days,
+               reminder_email, email_reminders_enabled, reminder_time,
+               monthly_report_enabled, monthly_report_day,
+               last_daily_email_date, last_monthly_report_month
+        FROM users WHERE id = ?
+        """,
+        (user_id,),
+    ).fetchone()
+    if not row:
+        settings = get_settings_dict(conn)
+        return {
+            "expiry_warn_days": int(settings.get("expiry_warn_days", 7)),
+            "expiry_urgent_days": int(settings.get("expiry_urgent_days", 3)),
+            "reminder_email": "",
+            "email_reminders_enabled": False,
+            "reminder_time": "09:00",
+            "monthly_report_enabled": False,
+            "monthly_report_day": 1,
+            "last_daily_email_date": None,
+            "last_monthly_report_month": None,
+        }
+
+    fallback_email = row["email"] or (row["username"] if "@" in (row["username"] or "") else "")
+    return {
+        "expiry_warn_days": int(row["expiry_warn_days"]),
+        "expiry_urgent_days": int(row["expiry_urgent_days"]),
+        "reminder_email": (row["reminder_email"] or fallback_email or "").strip(),
+        "email_reminders_enabled": bool(row["email_reminders_enabled"]),
+        "reminder_time": (row["reminder_time"] or "09:00").strip(),
+        "monthly_report_enabled": bool(row["monthly_report_enabled"]),
+        "monthly_report_day": int(row["monthly_report_day"] or 1),
+        "last_daily_email_date": row["last_daily_email_date"],
+        "last_monthly_report_month": row["last_monthly_report_month"],
+    }

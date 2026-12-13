@@ -170,12 +170,27 @@ class UserOut(BaseModel):
 class SettingsUpdate(BaseModel):
     expiry_warn_days: Optional[int] = Field(default=None, ge=1, le=60)
     expiry_urgent_days: Optional[int] = Field(default=None, ge=0, le=30)
+    email_reminders_enabled: Optional[bool] = None
+    reminder_email: Optional[str] = Field(default=None, max_length=120)
+    reminder_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    monthly_report_enabled: Optional[bool] = None
+    monthly_report_day: Optional[int] = Field(default=None, ge=1, le=28)
+
+
+class TestEmailRequest(BaseModel):
+    kind: Literal["daily", "monthly"] = "daily"
 
 
 class SettingsOut(BaseModel):
     expiry_warn_days: int
     expiry_urgent_days: int
+    email_reminders_enabled: bool = False
+    reminder_email: str = ""
+    reminder_time: str = "09:00"
+    monthly_report_enabled: bool = False
+    monthly_report_day: int = 1
     ai_engine: dict[str, Any]
+    email_service: dict[str, Any] = Field(default_factory=dict)
 
 
 class HabitSummaryOut(BaseModel):

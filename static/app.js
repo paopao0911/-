@@ -430,6 +430,13 @@ function populateMetaSelects() {
   document.getElementById("mLocation").innerHTML = locOptions;
   document.getElementById("invCategoryFilter").innerHTML = `<option value="all">全部分類</option>${catOptions}`;
   document.getElementById("invLocationFilter").innerHTML = `<option value="all">放哪裡都看</option>${locOptions}`;
+
+  const reportDaySel = document.getElementById("setMonthlyReportDay");
+  if (reportDaySel && !reportDaySel.options.length) {
+    reportDaySel.innerHTML = Array.from({ length: 28 }, (_, i) => i + 1)
+      .map((d) => `<option value="${d}">每月 ${d} 號</option>`)
+      .join("");
+  }
 }
 
 function bindNavigation() {
@@ -449,9 +456,11 @@ function bindNavigation() {
   document.getElementById("welcomeLoadDemoBtn").addEventListener("click", handleLoadDemo);
   document.getElementById("logoutBtnSidebar").addEventListener("click", handleLogout);
   document.getElementById("logoutBtnTop").addEventListener("click", handleLogout);
+  const monthlyBtn = document.getElementById("openMonthlyReportBtn");
+  if (monthlyBtn) monthlyBtn.addEventListener("click", openMonthlyReportModal);
 }
 
-/* ---------------- Settings ---------------- */
+/* ---------------- Settings & Gmail Reminders ---------------- */
 
 async function loadSettings() {
   const s = await api("/api/settings");
@@ -478,6 +487,12 @@ function renderAiStatusIndicators() {
   if (modalLabel) modalLabel.textContent = eng.label || "AI 小幫手已就緒";
   const modalDetail = document.getElementById("modalAiDetail");
   if (modalDetail) modalDetail.textContent = eng.detail || "打開就能直接用";
+
+  const emailBadge = document.getElementById("emailServiceBadge");
+  if (emailBadge && s.email_service) {
+    emailBadge.textContent = s.email_service.label || "寄信設定";
+    emailBadge.className = `pill ${s.email_service.configured ? "pill-emerald" : "pill-amber"}`;
+  }
 }
 
 function openSettingsModal() {
@@ -485,9 +500,166 @@ function openSettingsModal() {
   if (s) {
     document.getElementById("setUrgentDays").value = s.expiry_urgent_days;
     document.getElementById("setWarnDays").value = s.expiry_warn_days;
+    const defaultMail =
+      s.reminder_email ||
+      (state.user && (state.user.email || (state.user.username.includes("@") ? state.user.username : ""))) ||
+      "";
+    document.getElementById("setEmailEnabled").checked = Boolean(s.email_reminders_enabled);
+    document.getElementById("setReminderEmail").value = defaultMail;
+    document.getElementById("setReminderTime").value = s.reminder_time || "09:00";
+    document.getElementById("setMonthlyReportEnabled").checked = Boolean(s.monthly_report_enabled);
+    document.getElementById("setMonthlyReportDay").value = String(s.monthly_report_day || 1);
     renderAiStatusIndicators();
   }
   document.getElementById("settingsModal").hidden = false;
+}
+
+async function saveReminderSettings(closeAfter = true) {
+  const payload = {
+    expiry_urgent_days: parseInt(document.getElementById("setUrgentDays").value || "3", 10),
+    expiry_warn_days: parseInt(document.getElementById("setWarnDays").value || "7", 10),
+    email_reminders_enabled: Boolean(document.getElementById("setEmailEnabled").checked),
+    reminder_email: document.getElementById("setReminderEmail").value.trim(),
+    reminder_time: document.getElementById("setReminderTime").value || "09:00",
+    monthly_report_enabled: Boolean(document.getElementById("setMonthlyReportEnabled").checked),
+    monthly_report_day: parseInt(document.getElementById("setMonthlyReportDay").value || "1", 10),
+  };
+  const updated = await api("/api/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  state.settings = updated;
+  renderAiStatusIndicators();
+  if (closeAfter) {
+    document.getElementById("settingsModal").hidden = true;
+    showToast("提醒與通知設定已儲存", "success");
+    loadDashboard();
+  }
+}
+
+async function triggerEmailTest(kind = "daily") {
+  try {
+    if (!document.getElementById("settingsModal").hidden) {
+      await saveReminderSettings(false);
+    }
+    const res = await api("/api/reminders/send-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind }),
+    });
+    if (res.sent) {
+      showToast(`已寄出到 ${res.to}！沒收到記得看一下垃圾信箱`, "success");
+    }
+    document.getElementById("settingsModal").hidden = true;
+    openActionModal(
+      res.sent ? "✉️ 測試信已寄出" : "✉️ 提醒信件預覽",
+      `
+      <div class="inline-alert ${res.sent ? "inline-alert-success" : ""}" style="margin-top:0;">
+        ${
+          res.sent
+            ? `已成功透過雲端通道寄到 <strong>${escapeHtml(res.to)}</strong>！`
+            : `${escapeHtml(res.reason || "網站尚未連接寄信通道，下方是到時候會寄給你的信件畫面：")}<br/><small>預定收件信箱：${escapeHtml(res.to)}</small>`
+        }
+      </div>
+      <div style="font-size:0.86rem;"><strong>信件主旨：</strong>${escapeHtml(res.subject)}</div>
+      <div class="email-preview-frame">${res.preview_html || `<pre>${escapeHtml(res.text_body || "")}</pre>`}</div>
+      `,
+      `<button type="button" class="btn btn-primary" onclick="closeActionModal()">知道了</button>`
+    );
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function openMonthlyReportModal() {
+  openActionModal("📊 本月消費傾向分析", `<div class="empty-state">正在整理你最近的採買習慣...</div>`, "");
+  try {
+    const r = await api("/api/reports/monthly");
+    const s = r.stats || {};
+    const summaryText = r.ai_note || r.headline || "";
+
+    const catsHtml = (r.top_categories || []).length
+      ? r.top_categories
+          .map(
+            (c) => `
+          <div class="bar-row">
+            <span>${CATEGORY_ICONS[c.category] || "📦"} ${escapeHtml(c.category)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${c.percent}%"></div></div>
+            <strong>${c.percent}%</strong>
+          </div>`
+          )
+          .join("")
+      : `<div class="panel-sub">累積幾筆購買紀錄後，就會看到最常買的類別比例囉。</div>`;
+
+    const repeatHtml = (r.top_repeat_items || []).length
+      ? r.top_repeat_items
+          .map(
+            (it) =>
+              `<span class="pill pill-teal">${escapeHtml(it.item_name)} · 買 ${it.buy_count} 次${it.cycle_days ? ` (約${it.cycle_days}天補一次)` : ""}</span>`
+          )
+          .join(" ")
+      : `<span class="panel-sub">目前還沒有常回購的紀錄</span>`;
+
+    const tipsHtml = (r.tips || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("");
+
+    const bodyHtml = `
+      <div class="kpi-detail-list">
+        <div class="report-hero">
+          <div class="report-persona">${escapeHtml(r.persona_badge)} ${escapeHtml(r.persona_title)}</div>
+          <div style="font-size:0.82rem; color:#0f766e; margin-bottom:6px;">${escapeHtml(r.month_label)} · 統計範圍：${escapeHtml(r.period_label)}</div>
+          <div style="font-size:0.92rem; color:#1e293b; line-height:1.6;">${escapeHtml(summaryText)}</div>
+        </div>
+
+        <div class="habit-metrics">
+          <div class="metric-box">
+            <div class="metric-label">購買次數</div>
+            <div class="metric-val">${s.total_purchases ?? 0} 筆</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">不同品項</div>
+            <div class="metric-val">${s.unique_items_count ?? 0} 種</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">採買間隔</div>
+            <div class="metric-val">${s.avg_gap_days ? `約 ${s.avg_gap_days} 天` : "計算中"}</div>
+          </div>
+        </div>
+
+        <div>
+          <div class="kpi-detail-section-title" style="margin-bottom:8px;">📦 最常買哪一類東西</div>
+          <div class="chart-container">${catsHtml}</div>
+        </div>
+
+        <div>
+          <div class="kpi-detail-section-title" style="margin-bottom:8px;">🔁 最常回購的好物</div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">${repeatHtml}</div>
+        </div>
+
+        <div class="alert-row" style="flex-direction:column; align-items:flex-start;">
+          <div class="alert-row-title">🕒 採買節奏</div>
+          <div class="alert-row-sub" style="font-size:0.86rem;">${escapeHtml(r.shopping_rhythm)}</div>
+        </div>
+
+        <div class="alert-row" style="flex-direction:column; align-items:flex-start;">
+          <div class="alert-row-title">🗑️ 過期與防浪費體檢</div>
+          <div class="alert-row-sub" style="font-size:0.86rem;">${escapeHtml(r.waste_check)}</div>
+        </div>
+
+        <div>
+          <div class="kpi-detail-section-title" style="margin-bottom:6px;">💡 下個月省錢小建議</div>
+          <ul class="report-tip-list">${tipsHtml}</ul>
+        </div>
+      </div>`;
+
+    const footerHtml = `
+      <button type="button" class="btn btn-outline" onclick="triggerEmailTest('monthly')">📩 預覽／寄月報到 Gmail</button>
+      <button type="button" class="btn btn-primary" onclick="closeActionModal()">關閉</button>`;
+
+    openActionModal(`📊 ${r.month_label} 消費傾向月報`, bodyHtml, footerHtml);
+  } catch (err) {
+    openActionModal("📊 本月消費傾向分析", `<div class="inline-alert inline-alert-error">${escapeHtml(err.message)}</div>`, "");
+  }
 }
 
 function bindSettingsModal() {
@@ -499,23 +671,16 @@ function bindSettingsModal() {
 
   document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
     try {
-      const payload = {
-        expiry_urgent_days: parseInt(document.getElementById("setUrgentDays").value || "3", 10),
-        expiry_warn_days: parseInt(document.getElementById("setWarnDays").value || "7", 10),
-      };
-      const updated = await api("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      state.settings = updated;
-      renderAiStatusIndicators();
-      showToast("提醒天數已更新", "success");
-      document.getElementById("settingsModal").hidden = true;
-      loadDashboard();
+      await saveReminderSettings(true);
     } catch (err) {
       showToast(err.message, "error");
     }
+  });
+
+  document.getElementById("sendTestDailyEmailBtn").addEventListener("click", () => triggerEmailTest("daily"));
+  document.getElementById("openMonthlyReportFromSettingsBtn").addEventListener("click", () => {
+    document.getElementById("settingsModal").hidden = true;
+    openMonthlyReportModal();
   });
 
   document.getElementById("enableNotifPermBtn").addEventListener("click", async () => {
